@@ -1,0 +1,1072 @@
+<?php
+
+return [
+    // ═══ العرض والقبول ═══
+    'offer_timeout_seconds'         => env('DELIVERY_OFFER_TIMEOUT', 300),
+    'auto_assign_enabled'           => env('DELIVERY_AUTO_ASSIGN', true),
+    'auto_assign_sla_seconds'       => 30,
+
+    // ═══ الحدود ═══
+    'max_attempts'                  => 3,
+    'max_daily_tasks'               => 50,
+    'max_self_assign_daily'         => 30,
+    'max_concurrent_tasks'          => 5,
+    'max_assignment_radius_km'      => 20,
+
+    // ═══ Zone Expansion ═══
+    'zone_expand_km_step'           => 5,
+    'max_zone_expand_attempts'      => 3,
+
+    // ═══ الرفض والتصعيد ═══
+    'max_rejections_before_review'  => 3,
+    'max_rejections_before_escalation' => 5,
+
+    // ═══ POD ═══
+    'pod_otp_threshold'             => 1000,
+    'pod_id_verify_threshold'       => 5000,
+    'pod_otp_ttl_minutes'           => 5,
+    'pod_max_distance_meters'       => 500,
+
+    // ═══ المالية ═══
+    'holding_period_days'           => 7,
+    'min_withdrawal_amount'         => 100,
+    'self_assign_bonus_per_task'    => 5,
+    'rto_compensation'              => 10,
+
+    // ═══ SLA ═══
+    'default_due_hours'             => 24,
+    'default_due_hours'             => 24,
+    /*
+|--------------------------------------------------------------------------
+| الإشعارات (Notifications)
+|--------------------------------------------------------------------------
+*/
+
+'notifications' => [
+    // ═══ إعدادات عامة ═══
+    'email_enabled'  => env('DELIVERY_EMAIL_NOTIFS', true),
+    'sms_enabled'    => env('DELIVERY_SMS_NOTIFS', false),
+
+    // ═══ حدود الإشعارات (كم) ═══
+    'approaching_km' => env('DELIVERY_APPROACHING_KM', 1.0),
+    'arrived_km'     => env('DELIVERY_ARRIVED_KM', 0.2),
+
+    // ═══ مدة منع التكرار (ساعات) ═══
+    'approaching_cooldown_hours' => 1,
+    'arrived_cooldown_hours'     => 24,
+
+    // ═══ العتبات حسب قيمة الطلب ═══
+    'high_value_threshold' => 5000,   // إشعارات إضافية للطلبات > 5000
+],
+];
+<?php
+
+return [
+    // ═══════════════════════════════════════════════════════════
+    // Default Country
+    // ═══════════════════════════════════════════════════════════
+    'default_country' => env('MAPS_DEFAULT_COUNTRY', 'SA'),
+
+    // ═══════════════════════════════════════════════════════════
+    // Drivers
+    // ═══════════════════════════════════════════════════════════
+    'driver'           => env('MAPS_DRIVER', 'haversine'),
+    'geocoding_driver' => env('MAPS_GEOCODING_DRIVER', 'photon'),
+    'distance_driver'  => env('MAPS_DISTANCE_DRIVER', 'haversine'),
+    'routing_driver'   => env('MAPS_ROUTING_DRIVER', 'osrm'),
+
+    // ═══════════════════════════════════════════════════════════
+    // Photon (Komoot — مجاني)
+    // ═══════════════════════════════════════════════════════════
+    'photon' => [
+        'base_url'        => env('PHOTON_BASE_URL', 'https://photon.komoot.io'),
+        'user_agent'      => env('APP_NAME', 'MultiVendorPlatform') . '/1.0',
+        'language'        => env('MAPS_LANGUAGE', 'ar'),
+        'default_country' => env('MAPS_DEFAULT_COUNTRY', 'SA'),
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Nominatim (احتياطي)
+    // ═══════════════════════════════════════════════════════════
+    'nominatim' => [
+        'base_url'        => 'https://nominatim.openstreetmap.org',
+        'user_agent'      => env('APP_NAME', 'MultiVendorPlatform') . '/1.0',
+        'default_country' => env('MAPS_DEFAULT_COUNTRY', 'SA'),
+        'language'        => env('MAPS_LANGUAGE', 'ar'),
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Google Maps
+    // ═══════════════════════════════════════════════════════════
+    'google' => [
+        'api_key'  => env('GOOGLE_MAPS_API_KEY'),
+        'language' => env('MAPS_LANGUAGE', 'ar'),
+        'region'   => env('MAPS_REGION', 'SA'),
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Mapbox
+    // ═══════════════════════════════════════════════════════════
+    'mapbox' => [
+        'access_token' => env('MAPBOX_ACCESS_TOKEN'),
+        'language'     => env('MAPS_LANGUAGE', 'ar'),
+        'country'      => env('MAPS_COUNTRY', 'sa'),
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // OSRM
+    // ═══════════════════════════════════════════════════════════
+    'osrm' => [
+        'base_url' => env('OSRM_BASE_URL', 'https://router.project-osrm.org'),
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Haversine
+    // ═══════════════════════════════════════════════════════════
+    'haversine' => [
+        'road_factor'   => env('MAPS_ROAD_FACTOR', 1.30),
+        'avg_speed_kmh' => env('MAPS_AVG_SPEED', 40),
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Cache
+    // ═══════════════════════════════════════════════════════════
+    'cache' => [
+        'enabled'              => env('MAPS_CACHE_ENABLED', true),
+        'geocoding_ttl_days'   => 7,
+        'distance_ttl_minutes' => 30,
+        'route_ttl_hours'      => 6,
+        'prefix'               => 'maps',
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Fallback
+    // ═══════════════════════════════════════════════════════════
+    'fallback_to_haversine' => env('MAPS_FALLBACK_HAVERSINE', true),
+
+    // ═══════════════════════════════════════════════════════════
+    // Default Map Center (الرياض)
+    // ═══════════════════════════════════════════════════════════
+    'default_center' => [
+        'lat'  => (float) env('MAPS_DEFAULT_LAT', 24.7136),
+        'lng'  => (float) env('MAPS_DEFAULT_LNG', 46.6753),
+        'zoom' => (int)   env('MAPS_DEFAULT_ZOOM', 12),
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Countries (قائمة الدول المدعومة)
+    // ═══════════════════════════════════════════════════════════
+    'countries' => [
+        'SA' => ['name' => 'السعودية', 'lat' => 24.7136, 'lng' => 46.6753],
+        'YE' => ['name' => 'اليمن',    'lat' => 15.3694, 'lng' => 44.1910],
+        'AE' => ['name' => 'الإمارات', 'lat' => 24.4539, 'lng' => 54.3773],
+        'EG' => ['name' => 'مصر',      'lat' => 30.0444, 'lng' => 31.2357],
+        'KW' => ['name' => 'الكويت',   'lat' => 29.3759, 'lng' => 47.9774],
+        'QA' => ['name' => 'قطر',      'lat' => 25.2854, 'lng' => 51.5310],
+        'BH' => ['name' => 'البحرين',  'lat' => 26.2285, 'lng' => 50.5860],
+        'OM' => ['name' => 'عُمان',    'lat' => 23.5880, 'lng' => 58.3829],
+        'JO' => ['name' => 'الأردن',   'lat' => 31.9454, 'lng' => 35.9284],
+        'IQ' => ['name' => 'العراق',   'lat' => 33.3152, 'lng' => 44.3661],
+        'SY' => ['name' => 'سوريا',    'lat' => 33.5138, 'lng' => 36.2765],
+        'LB' => ['name' => 'لبنان',    'lat' => 33.8938, 'lng' => 35.5018],
+        'PS' => ['name' => 'فلسطين',   'lat' => 31.9522, 'lng' => 35.2332],
+        'SD' => ['name' => 'السودان',  'lat' => 15.5007, 'lng' => 32.5599],
+        'LY' => ['name' => 'ليبيا',    'lat' => 32.8872, 'lng' => 13.1913],
+        'MA' => ['name' => 'المغرب',   'lat' => 33.5731, 'lng' => -7.5898],
+        'DZ' => ['name' => 'الجزائر',  'lat' => 36.7538, 'lng' => 3.0588],
+        'TN' => ['name' => 'تونس',     'lat' => 36.8065, 'lng' => 10.1815],
+    ],
+
+    // ═══════════════════════════════════════════════════════════
+    // Logging
+    // ═══════════════════════════════════════════════════════════
+    'log_requests' => env('MAPS_LOG_REQUESTS', false),
+    'log_channel'  => env('MAPS_LOG_CHANNEL', 'stack'),
+];
+وهذاملف .env
+
+APP_NAME="منصتي - للتجارة الإلكترونية"
+APP_ENV=local
+APP_KEY=base64:DoIJoyBYPMTOGfZORMWHZJ/7Z+KNDE9PKKf1ugjYmwg=
+APP_DEBUG=true
+APP_URL=http://localhost:8000
+
+APP_LOCALE=ar
+APP_FALLBACK_LOCALE=en
+APP_FAKER_LOCALE=ar_SA
+
+APP_MAINTENANCE_DRIVER=file
+
+BCRYPT_ROUNDS=12
+
+LOG_CHANNEL=stack
+LOG_STACK=single
+LOG_DEPRECATIONS_CHANNEL=null
+LOG_LEVEL=debug
+
+DB_CONNECTION=sqlite
+
+SESSION_DRIVER=file
+SESSION_LIFETIME=120
+SESSION_ENCRYPT=false
+SESSION_PATH=/
+SESSION_DOMAIN=null
+
+BROADCAST_CONNECTION=log
+FILESYSTEM_DISK=local
+QUEUE_CONNECTION=sync
+
+CACHE_STORE=file
+
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USERNAME=tariq2038qasha@gmail.com
+MAIL_PASSWORD=tlfmizslytfcgnos
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS=tariq2038qasha@gmail.com
+MAIL_FROM_NAME="منصتي للتجارة"
+# الإشعارات
+QUEUE_CONNECTION=sync          # للتطوير؛ استخدم database/redis للإنتاج
+MAIL_MAILER=log                # للتطوير؛ استخدم smtp في الإنتاج
+SANCTUM_STATEFUL_DOMAINS=localhost:8000,127.0.0.1:8000
+
+# ============================================================================
+# 🔐 License System (Client Side)
+# ============================================================================
+
+# مفتاح الترخيص (يُعطى للعميل بعد الشراء)
+LICENSE_KEY=
+# كلمة مرور صفحة إعداد الترخيص (للدخول إلى /license/setup)
+LICENSE_SETUP_PASSWORD=Admin@2026
+# التحقق من النطاق
+LICENSE_ENFORCE_DOMAIN=true
+LICENSE_ALLOW_SUBDOMAINS=false
+LICENSE_STRIP_WWW=true
+# ============================================================================
+# 📢 إشعارات الترخيص
+# ============================================================================
+
+# بريد المشرف الرئيسي (لتنبيهات الترخيص)
+LICENSE_ADMIN_EMAIL=tariq2038qasha@gmail.com
+
+# بريد ثانوي (CC - اختياري)
+LICENSE_SECONDARY_EMAIL=
+
+# هل نُرسل نسخة للعميل أيضاً؟
+LICENSE_NOTIFY_CUSTOMER=true
+# ⚠️ فعّلها فقط في بيئة التطوير
+LICENSE_ALLOW_LOCALHOST=true
+
+# فترة السماح والتنبيهات
+LICENSE_GRACE_PERIOD=7
+LICENSE_WARN_DAYS=30
+
+# الكاش
+LICENSE_CACHE_HOURS=12
+
+# معلومات الدعم
+LICENSE_SUPPORT_EMAIL=support@your-platform.com
+LICENSE_SUPPORT_PHONE=
+LICENSE_SUPPORT_WEBSITE=
+
+# معلومات المالك
+LICENSE_ISSUER_NAME="Your Platform"
+LICENSE_ISSUER_WEBSITE=https://your-platform.com
+# للتطوير فقط - اجعلها false في الإنتاج
+LICENSE_SHOW_ERRORS=true
+
+# ═══════════════════════════════════════════════════════════════
+# ═══════════════════════════════════════════════════════════════
+# Maps Configuration
+# ═══════════════════════════════════════════════════════════════
+
+MAPS_DRIVER=haversine
+MAPS_GEOCODING_DRIVER=photon
+MAPS_DISTANCE_DRIVER=haversine
+MAPS_ROUTING_DRIVER=osrm
+
+MAPS_LANGUAGE=ar
+MAPS_REGION=SA
+MAPS_COUNTRY=SA
+MAPS_DEFAULT_COUNTRY=SA
+
+GOOGLE_MAPS_API_KEY=
+MAPBOX_ACCESS_TOKEN=
+OSRM_BASE_URL=https://router.project-osrm.org
+
+MAPS_ROAD_FACTOR=1.30
+MAPS_AVG_SPEED=40
+MAPS_CACHE_ENABLED=true
+MAPS_FALLBACK_HAVERSINE=true
+
+MAPS_DEFAULT_LAT=24.7136
+MAPS_DEFAULT_LNG=46.6753
+MAPS_DEFAULT_ZOOM=12
+
+MAPS_LOG_REQUESTS=MAPS_FALLBACK_HAVERSINE<?php
+
+namespace App\Providers;
+
+use App\Models\CartItem;
+use App\Models\User;
+use App\Observers\CartItemObserver;
+use App\Observers\UserObserver;
+use App\Services\SettingsService;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Facades\View;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function register(): void
+{
+    // ═══ Core Services ═══
+    $this->app->singleton(SettingsService::class);
+    $this->app->singleton(\App\Services\License\LicenseSigner::class);
+    $this->app->singleton(\App\Services\License\LicenseValidator::class);
+
+    // ═══ ✅ Maps Manager — تسجيل صريح ═══
+    $this->app->singleton(\App\Services\Maps\MapsManager::class, function ($app) {
+        return new \App\Services\Maps\MapsManager(
+            config: $app['config']->get('maps', []),
+        );
+    });
+
+    // ═══ Stage 18 — Delivery Services ═══
+    $this->app->singleton(\App\Services\Delivery\AssignmentEngine::class);
+    $this->app->singleton(\App\Services\Delivery\DeliveryTaskService::class);
+    $this->app->singleton(\App\Services\Delivery\PodService::class);
+    $this->app->singleton(\App\Services\Delivery\DeliveryCommissionService::class);
+    $this->app->singleton(\App\Services\Delivery\DeliveryTrackingService::class);
+    $this->app->singleton(\App\Services\Delivery\DeliveryRtoService::class);
+    $this->app->singleton(\App\Services\Delivery\DeliveryPerformanceService::class);
+}
+
+    public function boot(): void
+    {
+        // ═══ Database ═══
+        Schema::defaultStringLength(191);
+
+        // ═══ HTTPS ═══
+        if (app()->environment('production')) {
+            URL::forceScheme('https');
+        }
+
+        // ═══ Observers ═══
+        User::observe(UserObserver::class);
+        CartItem::observe(CartItemObserver::class);
+
+        // ═══ Pagination ═══
+        Paginator::defaultView('components.ui.pagination');
+        Paginator::defaultSimpleView('components.ui.simple-pagination');
+\App\Models\Warehouse::observe(\App\Observers\WarehouseObserver::class);
+        // ═══ Dynamic Settings ═══
+        $this->applyDynamicSettings();
+
+        // ═══ Blade Directives ═══
+        $this->registerBladeDirectives();
+
+        // ═══ View Composers ═══
+        $this->registerViewComposers();
+    }
+
+    protected function registerBladeDirectives(): void
+    {
+        Blade::directive('money', fn ($e) => "<?php echo number_format($e, 2) . ' ر.س'; ?>");
+        Blade::directive('dateArabic', fn ($e) => "<?php echo \Carbon\Carbon::parse($e)->locale('ar')->translatedFormat('d F Y'); ?>");
+        Blade::directive('timeAgo', fn ($e) => "<?php echo \Carbon\Carbon::parse($e)->locale('ar')->diffForHumans(); ?>");
+
+        Blade::if('role',       fn ($role)       => auth()->check() && auth()->user()->hasRole($role));
+        Blade::if('permission', fn ($permission) => auth()->check() && auth()->user()->can($permission));
+        Blade::if('userType',   fn ($type)       => auth()->check() && auth()->user()->user_type === $type);
+        Blade::if('admin',      fn ()            => auth()->check() && auth()->user()->isAdmin());
+        Blade::if('branch',     fn ()            => auth()->check() && auth()->user()->isBranch());
+        Blade::if('customer',   fn ()            => auth()->check() && auth()->user()->isCustomer());
+        Blade::if('agent',      fn ()            => auth()->check() && auth()->user()->isDeliveryAgent());
+    }
+
+    protected function registerViewComposers(): void
+    {
+        // ═══ License (admin.dashboard فقط) ═══
+        View::composer('admin.dashboard', function ($view) {
+            try {
+                $view->with('licenseInfo', app(\App\Services\License\LicenseService::class)->getInfo());
+            } catch (\Throwable $e) {
+                \Log::warning('License info failed', ['error' => $e->getMessage()]);
+                $view->with('licenseInfo', ['valid' => false, 'status' => 'unknown', 'message' => 'License check failed']);
+            }
+        });
+
+        // ═══ Shared settings (Cache ساعة) ═══
+        View::composer('*', function ($view) {
+            $view->with('appSettings', Cache::remember('view.settings', 3600, function () {
+                $s = app(SettingsService::class);
+                return [
+                    'general'  => $s->getGroup('general'),
+                    'store'    => $s->getGroup('store'),
+                    'tax'      => $s->getGroup('tax'),
+                    'shipping' => $s->getGroup('shipping'),
+                    'payment'  => $s->getGroup('payment'),
+                    'email'    => $s->getGroup('email'),
+                    'security' => $s->getGroup('security'),
+                    'delivery' => $s->getGroup('delivery'),
+                    'agent'    => $s->getGroup('agent'),
+                    'branch'   => $s->getGroup('branch'),
+                ];
+            }));
+        });
+    }
+
+    protected function applyDynamicSettings(): void
+    {
+        static $applied = false;
+        if ($applied) return;
+        $applied = true;
+
+        try {
+            $settings = Cache::remember('app.dynamic_settings', 3600, function () {
+                $s = app(SettingsService::class);
+                return [
+                    'general'  => $s->getGroup('general'),
+                    'store'    => $s->getGroup('store'),
+                    'tax'      => $s->getGroup('tax'),
+                    'shipping' => $s->getGroup('shipping'),
+                    'payment'  => $s->getGroup('payment'),
+                    'email'    => $s->getGroup('email'),
+                    'security' => $s->getGroup('security'),
+                    'delivery' => $s->getGroup('delivery'),
+                    'agent'    => $s->getGroup('agent'),
+                    'branch'   => $s->getGroup('branch'),
+                ];
+            });
+
+            // ═══ General ═══
+            $g = $settings['general'];
+            config([
+                'app.name'                    => $g['site_name']               ?? config('app.name'),
+                'app.timezone'                => $g['timezone']                ?? config('app.timezone'),
+                'app.locale'                  => $g['default_language']        ?? config('app.locale'),
+                'app.currency'                => $g['default_currency']        ?? 'SAR',
+                'app.date_format'             => $g['date_format']             ?? 'Y-m-d',
+                'app.maintenance_mode'        => $g['maintenance_mode']        ?? false,
+                'app.maintenance_message'     => $g['maintenance_message']     ?? null,
+                'app.maintenance_allowed_ips' => $g['maintenance_allowed_ips'] ?? null,
+                'app.site_slogan'             => $g['site_slogan']             ?? null,
+                'app.site_description'        => $g['site_description']        ?? null,
+            ]);
+
+            // ═══ Store ═══
+            $st = $settings['store'];
+            config([
+                'store.products_per_page'            => $st['products_per_page']            ?? 24,
+                'store.price_display'                => $st['price_display']                ?? 'including_tax',
+                'store.guest_checkout'               => $st['guest_checkout']               ?? true,
+                'store.min_order_amount'             => $st['min_order_amount']             ?? 0,
+                'store.max_order_amount'             => $st['max_order_amount']             ?? null,
+                'store.payment_timeout_minutes'      => $st['payment_timeout_minutes']      ?? 30,
+                'store.cart_expiry_hours'            => $st['cart_expiry_hours']            ?? 24,
+                'store.out_of_stock_behavior'        => $st['out_of_stock_behavior']        ?? 'hide',
+                'store.enable_compare'               => $st['enable_compare']               ?? true,
+                'store.enable_wishlist'              => $st['enable_wishlist']              ?? true,
+                'store.return_window_days'           => $st['return_window_days']           ?? 15,
+                'store.allow_change_of_mind_return'  => $st['allow_change_of_mind_return']  ?? true,
+                'store.change_of_mind_fee'           => $st['change_of_mind_fee']           ?? 10.00,
+                'store.refund_processing_days'       => $st['refund_processing_days']       ?? 7,
+            ]);
+
+            // ═══ Tax ═══
+            $t = $settings['tax'];
+            config([
+                'tax.enabled'            => $t['tax_enabled']          ?? true,
+                'tax.rate'               => $t['tax_rate']             ?? 15.00,
+                'tax.name'               => $t['tax_name']             ?? 'ضريبة القيمة المضافة',
+                'tax.number'             => $t['tax_number']           ?? null,
+                'tax.prices_include_tax' => $t['prices_include_tax']   ?? true,
+                'tax.exempt_charities'   => $t['tax_exempt_charities'] ?? false,
+            ]);
+
+            // ═══ Shipping ═══
+            $sh = $settings['shipping'];
+            config([
+                'shipping.platform_country'       => $sh['platform_country']       ?? 'SA',
+                'shipping.allowed_countries'      => $sh['allowed_countries']      ?? [],
+                'shipping.default_weight_kg'      => $sh['default_weight_kg']      ?? 0.5,
+                'shipping.default_box_length_cm'  => $sh['default_box_length_cm']  ?? 30,
+                'shipping.default_box_width_cm'   => $sh['default_box_width_cm']   ?? 20,
+                'shipping.default_box_height_cm'  => $sh['default_box_height_cm']  ?? 15,
+                'shipping.international_shipping' => $sh['international_shipping'] ?? true,
+                'shipping.policy_text'            => $sh['shipping_policy_text']   ?? null,
+            ]);
+
+            // ═══ Payment ═══
+            $p = $settings['payment'];
+            config([
+                'payment.supported_currencies' => $p['supported_currencies'] ?? ['SAR'],
+                'payment.cod_enabled'          => $p['cod_enabled']          ?? true,
+                'payment.cod_fee'              => $p['cod_fee']              ?? 0,
+                'payment.cod_min_amount'       => $p['cod_min_amount']       ?? null,
+                'payment.cod_max_amount'       => $p['cod_max_amount']       ?? null,
+                'payment.cod_allowed_cities'   => $p['cod_allowed_cities']   ?? [],
+            ]);
+
+            // ═══ Email ═══
+            $e = $settings['email'];
+            config([
+                'mail.default'                  => $e['mail_driver']       ?? config('mail.default'),
+                'mail.mailers.smtp.host'        => $e['mail_host']         ?? config('mail.mailers.smtp.host'),
+                'mail.mailers.smtp.port'        => $e['mail_port']         ?? config('mail.mailers.smtp.port'),
+                'mail.mailers.smtp.username'    => $e['mail_username']     ?? config('mail.mailers.smtp.username'),
+                'mail.mailers.smtp.password'    => $e['mail_password']     ?? config('mail.mailers.smtp.password'),
+                'mail.mailers.smtp.encryption'  => $e['mail_encryption']   ?? config('mail.mailers.smtp.encryption'),
+                'mail.from.address'             => $e['mail_from_address'] ?? config('mail.from.address'),
+                'mail.from.name'                => $e['mail_from_name']    ?? config('mail.from.name'),
+                'mail.signature'                => $e['mail_signature']    ?? null,
+                'mail.logo'                     => $e['mail_logo']         ?? null,
+            ]);
+
+            // ═══ Security ═══
+            $sec = $settings['security'];
+            config([
+                'session.lifetime'                   => $sec['session_lifetime_minutes']   ?? config('session.lifetime'),
+                'security.max_login_attempts'        => $sec['max_login_attempts']        ?? 5,
+                'security.force_2fa_for_branchs'     => $sec['force_2fa_for_branchs']     ?? false,
+                'security.allow_branch_registration' => $sec['allow_branch_registration'] ?? true,
+                'security.blocked_ips'               => $sec['blocked_ips']               ?? [],
+                'security.cors_allowed_origins'      => $sec['cors_allowed_origins']      ?? '*',
+                'security.csp_policy'                => $sec['csp_policy']                ?? null,
+            ]);
+
+            // ═══ Stage 18 — Delivery ═══
+            $d = $settings['delivery'];
+            config([
+                'delivery.offer_timeout_seconds'            => $d['offer_timeout_seconds']            ?? 300,
+                'delivery.auto_assign_enabled'              => $d['auto_assign_enabled']              ?? true,
+                'delivery.auto_assign_sla_seconds'          => $d['auto_assign_sla_seconds']          ?? 30,
+                'delivery.max_attempts'                     => $d['max_attempts']                     ?? 3,
+                'delivery.max_daily_tasks'                  => $d['max_daily_tasks']                  ?? 50,
+                'delivery.max_self_assign_daily'            => $d['max_self_assign_daily']            ?? 30,
+                'delivery.max_concurrent_tasks'             => $d['max_concurrent_tasks']             ?? 5,
+                'delivery.max_assignment_radius_km'         => $d['max_assignment_radius_km']         ?? 20,
+                // ═══ جديد ═══
+                'delivery.available_tasks_limit'            => $d['available_tasks_limit']            ?? 50,
+                'delivery.zone_expand_km_step'              => $d['zone_expand_km_step']              ?? 5,
+                'delivery.max_zone_expand_attempts'         => $d['max_zone_expand_attempts']         ?? 3,
+                'delivery.max_rejections_before_review'     => $d['max_rejections_before_review']     ?? 3,
+                'delivery.max_rejections_before_escalation' => $d['max_rejections_before_escalation'] ?? 5,
+                'delivery.pod_otp_threshold'                => $d['pod_otp_threshold']                ?? 1000,
+                'delivery.pod_id_verify_threshold'          => $d['pod_id_verify_threshold']          ?? 5000,
+                'delivery.pod_otp_ttl_minutes'              => $d['pod_otp_ttl_minutes']              ?? 5,
+                'delivery.pod_max_distance_meters'          => $d['pod_max_distance_meters']          ?? 500,
+                'delivery.holding_period_days'              => $d['holding_period_days']              ?? 7,
+                'delivery.min_withdrawal_amount'            => $d['min_withdrawal_amount']            ?? 100,
+                'delivery.self_assign_bonus_per_task'       => $d['self_assign_bonus_per_task']       ?? 5,
+                'delivery.rto_compensation'                 => $d['rto_compensation']                 ?? 10,
+                'delivery.default_due_hours'                => $d['default_due_hours']                ?? 24,
+                'delivery.location_retention_days'          => $d['location_retention_days']          ?? 90,
+                'delivery.tracking_link_ttl_days'           => $d['tracking_link_ttl_days']           ?? 7,
+            ]);
+
+            // ═══ Stage 18 — Agent ═══
+            $ag = $settings['agent'];
+            config([
+                'agent.kyc_required'                  => $ag['kyc_required']                  ?? true,
+                'agent.two_factor_required'           => $ag['two_factor_required']           ?? false,
+                'agent.shift_required'                => $ag['shift_required']                ?? true,
+                'agent.gps_required'                  => $ag['gps_required']                  ?? true,
+                'agent.default_shift_hours'           => $ag['default_shift_hours']           ?? 8,
+                'agent.max_shift_hours'               => $ag['max_shift_hours']               ?? 12,
+                'agent.break_minutes_per_shift'       => $ag['break_minutes_per_shift']       ?? 60,
+                'agent.weekly_days_off'               => $ag['weekly_days_off']               ?? 1,
+                'agent.allow_shift_swap'              => $ag['allow_shift_swap']              ?? true,
+                'agent.default_commission_type'       => $ag['default_commission_type']       ?? 'per_task',
+                'agent.default_commission_value'      => $ag['default_commission_value']      ?? 15.00,
+                'agent.speed_bonus_threshold_minutes' => $ag['speed_bonus_threshold_minutes'] ?? 30,
+                'agent.speed_bonus_amount'            => $ag['speed_bonus_amount']            ?? 3.00,
+                'agent.attendance_bonus_amount'       => $ag['attendance_bonus_amount']       ?? 100.00,
+                'agent.no_complaint_bonus_amount'     => $ag['no_complaint_bonus_amount']     ?? 200.00,
+                'agent.milestone_deliveries'          => $ag['milestone_deliveries']          ?? 100,
+                'agent.milestone_bonus_amount'        => $ag['milestone_bonus_amount']        ?? 50.00,
+                'agent.late_penalty_per_minute'       => $ag['late_penalty_per_minute']       ?? 0.50,
+                'agent.failure_penalty'               => $ag['failure_penalty']               ?? 5.00,
+                'agent.absence_penalty'               => $ag['absence_penalty']               ?? 50.00,
+                'agent.complaint_penalty'             => $ag['complaint_penalty']             ?? 25.00,
+                'agent.min_rating_threshold'          => $ag['min_rating_threshold']          ?? 3.5,
+                'agent.max_complaints_before_review'  => $ag['max_complaints_before_review']  ?? 3,
+                'agent.max_absences_before_suspend'   => $ag['max_absences_before_suspend']   ?? 5,
+                // ═══ جديد ═══
+                'agent.tasks_per_page'                => $ag['tasks_per_page']                ?? 15,'delivery.recommended_tasks_limit' => $d['recommended_tasks_limit'] ?? 6,
+            ]);
+
+            // ═══ Stage 18 — Branch ═══
+            $br = $settings['branch'];
+            config([
+                'branch.allow_registration'              => $br['allow_registration']              ?? true,
+                'branch.require_admin_approval'          => $br['require_admin_approval']          ?? true,
+                'branch.require_documents'               => $br['require_documents']               ?? true,
+                'branch.require_tax_number'              => $br['require_tax_number']              ?? false,
+                'branch.require_commercial_registration' => $br['require_commercial_registration'] ?? true,
+                'branch.auto_approve_products'           => $br['auto_approve_products']           ?? false,
+                'branch.require_product_review'          => $br['require_product_review']          ?? true,
+                'branch.max_products_per_branch'         => $br['max_products_per_branch']         ?? 500,
+                'branch.max_images_per_product'          => $br['max_images_per_product']          ?? 10,
+                'branch.max_variants_per_product'        => $br['max_variants_per_product']        ?? 50,
+                'branch.default_commission_rate'         => $br['default_commission_rate']         ?? 10.00,
+                'branch.default_commission_type'         => $br['default_commission_type']         ?? 'percentage',
+                'branch.require_subscription'            => $br['require_subscription']            ?? false,
+                'branch.default_plan'                    => $br['default_plan']                    ?? 'basic',
+                'branch.trial_days'                      => $br['trial_days']                      ?? 14,
+                'branch.allow_vacation_mode'             => $br['allow_vacation_mode']             ?? true,
+                'branch.max_vacation_days_per_year'      => $br['max_vacation_days_per_year']      ?? 30,
+                'branch.allow_orders_during_vacation'    => $br['allow_orders_during_vacation']    ?? false,
+                'branch.max_warehouses_per_branch'       => $br['max_warehouses_per_branch']       ?? 5,
+                'branch.max_zones_per_branch'            => $br['max_zones_per_branch']            ?? 10,
+                'branch.min_withdrawal_amount'           => $br['min_withdrawal_amount']           ?? 100,
+                'branch.holding_period_days'             => $br['holding_period_days']             ?? 7,
+                'branch.max_name_changes_per_year'       => $br['max_name_changes_per_year']       ?? 2,
+                'branch.name_change_cooldown_days'       => $br['name_change_cooldown_days']       ?? 90,
+            ]);
+
+        } catch (\Throwable $e) {
+            \Log::warning('applyDynamicSettings failed', [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            if (app()->environment('local')) {
+                throw $e;
+            }
+        }
+    }
+}
+<?php
+
+namespace App\Providers;
+
+use App\Services\Maps\MapsManager;
+use Illuminate\Support\ServiceProvider;
+
+class MapsServiceProvider extends ServiceProvider
+{
+    public function register(): void
+    {
+        $this->mergeConfigFrom(
+            __DIR__ . '/../../config/maps.php',
+            'maps',
+        );
+
+        $this->app->singleton(MapsManager::class, function ($app) {
+            return new MapsManager(
+                config: $app['config']->get('maps', []),
+            );
+        });
+
+        // Alias سريع للاستخدام في الكود
+        $this->app->alias(MapsManager::class, 'maps');
+    }
+
+    public function boot(): void
+    {
+        if ($this->app->runningInConsole()) {
+            $this->publishes([
+                __DIR__ . '/../../config/maps.php' => config_path('maps.php'),
+            ], 'maps-config');
+        }
+    }
+}
+<?php
+
+namespace App\Providers;
+
+use App\Events\Delivery\DeliveryTaskAccepted;
+use App\Events\Delivery\DeliveryTaskAssigned;
+use App\Events\Delivery\DeliveryTaskCreated;
+use App\Events\Delivery\DeliveryTaskDelivered;
+use App\Events\Delivery\DeliveryTaskFailed;
+use App\Events\Delivery\DeliveryTaskRtoInitiated;
+use App\Events\Delivery\DeliveryTaskStatusChanged;
+use App\Listeners\Delivery\SendDeliveryNotificationListener;
+
+use App\Events\FeaturedItemExpired;
+use App\Events\PaymentCompleted;
+use App\Events\PaymentFailed;
+use App\Events\ReviewCreated;
+use App\Events\ReviewReplyAdded;
+use App\Events\ShipmentCreated;
+use App\Events\ShipmentDelivered;
+use App\Events\ShipmentStatusChanged;
+use App\Listeners\Delivery\CreditCommissionOnDelivered;
+use App\Listeners\Delivery\LogDeliveryTaskEvents;
+use App\Listeners\Delivery\NotifyAgentOnTaskAssigned;
+use App\Listeners\Delivery\NotifyAvailableAgentsOnCreated;
+use App\Listeners\Delivery\NotifyBranchOnStatusChange;
+use App\Listeners\Delivery\NotifyBranchOnTaskCreated;
+use App\Listeners\Delivery\NotifyCustomerOnStatusChange;
+use App\Listeners\Delivery\NotifyOnTaskAccepted;
+use App\Listeners\Delivery\ProcessRtoOnInitiated;
+use App\Listeners\Delivery\SyncSubOrderOnDelivery;
+use App\Listeners\NotifyVendorAboutExpiredFeature;
+use App\Listeners\SendPaymentNotification;
+use App\Listeners\SendReviewNotifications;
+use App\Listeners\ShipmentInventoryListener;
+use App\Listeners\ShipmentNotificationListener;
+use App\Listeners\ShipmentPaymentListener;
+use App\Listeners\UpdateProductRatingSummary;
+use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
+
+class EventServiceProvider extends ServiceProvider
+{
+    /**
+     * ⚠️ لا تُسجّل Observers هنا — مُسجَّلة في AppServiceProvider
+     *    لتجنب التسجيل المزدوج.
+     */
+
+    /**
+     * قائمة الأحداث والمستمعين.
+     */
+    protected $listen = [
+
+        // ═══════════════════════════════════════════════════════════════
+        // Payment Events
+        // ═══════════════════════════════════════════════════════════════
+        PaymentCompleted::class => [
+            SendPaymentNotification::class,
+        ],
+
+        PaymentFailed::class => [
+            SendPaymentNotification::class,
+        ],
+
+        // ═══════════════════════════════════════════════════════════════
+        // Shipment Events (Stage 17)
+        // ═══════════════════════════════════════════════════════════════
+        ShipmentCreated::class => [
+            ShipmentNotificationListener::class,
+        ],
+
+        ShipmentStatusChanged::class => [
+            ShipmentNotificationListener::class,
+            ShipmentInventoryListener::class,
+        ],
+
+        ShipmentDelivered::class => [
+            ShipmentNotificationListener::class,
+            ShipmentPaymentListener::class,
+        ],
+
+        // ═══════════════════════════════════════════════════════════════
+        // Review Events
+        // ═══════════════════════════════════════════════════════════════
+        ReviewCreated::class => [
+            SendReviewNotifications::class,
+            UpdateProductRatingSummary::class,
+        ],
+
+        ReviewReplyAdded::class => [
+            SendReviewNotifications::class,
+        ],
+
+        // ═══════════════════════════════════════════════════════════════
+        // Featured Events
+        // ═══════════════════════════════════════════════════════════════
+        FeaturedItemExpired::class => [
+            NotifyVendorAboutExpiredFeature::class,
+        ],
+
+        // ═══════════════════════════════════════════════════════════════
+        // Stage 18 — Delivery Events
+        // ═══════════════════════════════════════════════════════════════
+
+        /**
+         * إنشاء مهمة جديدة.
+         */
+        DeliveryTaskCreated::class => [
+            NotifyAvailableAgentsOnCreated::class,
+            NotifyBranchOnTaskCreated::class,
+            LogDeliveryTaskEvents::class,
+        ],
+
+        /**
+         * إسناد المهمة لمندوب.
+         */
+        DeliveryTaskAssigned::class => [
+            NotifyAgentOnTaskAssigned::class,
+            LogDeliveryTaskEvents::class,
+        ],
+
+        /**
+         * قبول المهمة من المندوب.
+         */
+        DeliveryTaskAccepted::class => [
+            NotifyOnTaskAccepted::class,
+            LogDeliveryTaskEvents::class,
+        ],
+
+        /**
+         * ⚠️ المصدر الوحيد لإشعارات الحالة.
+         *    كل تغيير حالة → إشعار للعميل + البائع.
+         */
+        DeliveryTaskStatusChanged::class => [
+            NotifyCustomerOnStatusChange::class,
+            NotifyBranchOnStatusChange::class,
+            LogDeliveryTaskEvents::class,
+        ],
+
+        /**
+         * تسليم المهمة.
+         * ملاحظة: لا تضع NotifyCustomerOnTaskDelivered أو NotifyBranchOnDelivered
+         *         لأن NotifyCustomerOnStatusChange + NotifyBranchOnStatusChange
+         *         يتولّيان الإشعارات لمنع التكرار.
+         */
+        DeliveryTaskDelivered::class => [
+            SyncSubOrderOnDelivery::class,
+            CreditCommissionOnDelivered::class,
+            LogDeliveryTaskEvents::class,
+        ],
+
+        /**
+         * فشل المهمة.
+         */
+        DeliveryTaskFailed::class => [
+            LogDeliveryTaskEvents::class,
+        ],
+
+        /**
+         * بدء RTO.
+         */
+        DeliveryTaskRtoInitiated::class => [
+            ProcessRtoOnInitiated::class,
+            LogDeliveryTaskEvents::class,
+        ],   DeliveryTaskStatusChanged::class => [
+            SendDeliveryNotificationListener::class,
+        ],
+    ];
+
+    public function boot(): void
+    {
+        parent::boot();
+    }
+
+    /**
+     * تعطيل Event Discovery — نُسجّل يدوياً.
+     */
+    public function shouldDiscoverEvents(): bool
+    {
+        return false;
+    }
+}
+
+
+<?php
+
+use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        web: __DIR__.'/../routes/web.php',
+        api: __DIR__.'/../routes/api.php',
+        commands: __DIR__.'/../routes/console.php',
+        health: '/up',
+        then: function () {
+            // ==================== Admin Routes ====================
+            Route::middleware(['web', 'auth', 'verified', 'role:super_admin,admin'])
+                ->prefix('admin')
+                ->name('admin.')
+                ->group(base_path('routes/admin.php'));
+Route::middleware(['web', 'auth', 'verified', 'role:branch'])
+    ->prefix('branch')
+    ->name('branch.')
+    ->group(base_path('routes/branch.php'));
+
+            // ==================== Support Routes ====================
+            Route::middleware(['web', 'auth', 'verified', 'role:support'])
+                ->prefix('support')
+                ->name('support.')
+                ->group(base_path('routes/support.php'));
+                Route::middleware([
+    'web', 'auth', 'verified',
+    'role:delivery_agent',
+    'agent.active',
+])
+->prefix('agent')
+->name('agent.')
+->group(base_path('routes/agent.php'));
+        },
+    )
+    ->withMiddleware(function (Middleware $middleware): void {
+        // ==================== Middleware Aliases ====================
+        $middleware->alias([
+            'role' => \App\Http\Middleware\CheckUserType::class,
+            'verified' => \App\Http\Middleware\VerifiedEmail::class,
+            'locale' => \App\Http\Middleware\SetLocale::class,
+            'payment.webhook' => \App\Http\Middleware\VerifyPaymentWebhook::class,
+
+            // ✅ إعدادات المنصة
+            'maintenance.check' => \App\Http\Middleware\CheckMaintenanceMode::class,
+            'block.ip' => \App\Http\Middleware\BlockIpAddress::class,
+            'dynamic.config' => \App\Http\Middleware\ApplyDynamicConfig::class,
+
+            'coupon.throttle' => \App\Http\Middleware\ValidateCouponMiddleware::class,
+
+            // ✅ جديد: middleware السلة
+            'throttle.cart' => \App\Http\Middleware\RateLimitCartOperations::class,
+            'validate.cart' => \App\Http\Middleware\ValidateCartBeforeCheckout::class,
+
+            // 🔐 Middleware الترخيص
+            'license' => \App\Http\Middleware\VerifyLicense::class,
+           
+    // ... الموجود
+
+    'agent.active' => \App\Http\Middleware\Delivery\EnsureAgentIsActive::class,
+    'agent.shift'  => \App\Http\Middleware\Delivery\EnsureAgentHasActiveShift::class,
+    'agent.kyc'    => \App\Http\Middleware\Delivery\EnsureAgentKycVerified::class,
+        ]);
+
+        // ==================== 🔐 License Middleware (GLOBAL) ====================
+        // ✅ يعمل على كل الطلبات — قبل أي Middleware آخر
+        // يمنع الوصول لأي صفحة (بما فيها /login و /admin) عند فشل الترخيص
+        $middleware->prepend(\App\Http\Middleware\VerifyLicense::class);
+
+        // ==================== Settings Middleware (Web Group) ====================
+        // ✅ باقي Middleware الإعدادات تعمل بعده
+        $middleware->web(append: [
+            \App\Http\Middleware\BlockIpAddress::class,
+            \App\Http\Middleware\ApplyDynamicConfig::class,
+            \App\Http\Middleware\CheckMaintenanceMode::class,
+        ]);
+
+        // ==================== Rate Limiting ====================
+        $middleware->throttleApi('60,1');
+
+        // ==================== Trust Proxies ====================
+        $middleware->trustProxies(at: [
+            '192.168.0.0/16',
+            '10.0.0.0/8',
+            '172.16.0.0/12',
+        ]);
+    })
+    ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->shouldRenderJsonWhen(
+            fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
+        );
+
+        // ==================== Custom Exception Handling ====================
+
+        // 🔐 LicenseException
+        $exceptions->render(function (\App\Exceptions\LicenseException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'license_error',
+                    'type' => $e->getErrorType(),
+                    'message' => $e->getMessage(),
+                ], 503);
+            }
+
+            return null;
+        });
+
+        // PaymentException
+        $exceptions->render(function (\App\Exceptions\PaymentException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 400);
+            }
+
+            return back()->with('error', $e->getMessage());
+        });
+
+        // ValidationException
+        $exceptions->render(function (\Illuminate\Validation\ValidationException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'فشل التحقق من البيانات',
+                    'errors' => $e->errors(),
+                ], 422);
+            }
+
+            return back()->withErrors($e->errors())->withInput();
+        });
+
+        // ModelNotFoundException
+        $exceptions->render(function (\Illuminate\Database\Eloquent\ModelNotFoundException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'المورد غير موجود',
+                ], 404);
+            }
+
+            abort(404);
+        });
+
+        // AuthenticationException
+        $exceptions->render(function (\Illuminate\Auth\AuthenticationException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'غير مصرح. يرجى تسجيل الدخول',
+                ], 401);
+            }
+
+            return redirect()->route('login');
+        });
+
+        // AuthorizationException
+        $exceptions->render(function (\Illuminate\Auth\Access\AuthorizationException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'غير مصرح لك بهذا الإجراء',
+                ], 403);
+            }
+
+            abort(403, 'غير مصرح لك بهذا الإجراء');
+        });
+
+        // CouponException
+        $exceptions->render(function (\App\Exceptions\CouponException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 400);
+            }
+
+            return back()->with('error', $e->getMessage());
+        });
+
+        // ✅ CartException (جديد)
+        $exceptions->render(function (\App\Exceptions\Cart\CartException $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $e->getMessage(),
+                ], 400);
+            }
+
+            return back()->with('error', $e->getMessage());
+        });
+
+        // MaintenanceModeException
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\HttpException $e, Request $request) {
+            if ($e->getStatusCode() === 503 && view()->exists('maintenance')) {
+                return response()->view('maintenance', [
+                    'message' => app(\App\Services\SettingsService::class)
+                        ->get('general', 'maintenance_message', 'المنصة قيد الصيانة حالياً'),
+                ], 503);
+            }
+        });
+    })->create();
+    

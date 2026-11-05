@@ -1,0 +1,325 @@
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\View;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Pagination\Paginator;
+
+class AppServiceProvider extends ServiceProvider
+{
+    /**
+     * Register any application services.
+     */
+    public function register(): void
+    {
+        //
+    }
+
+    /**
+     * Bootstrap any application services.
+     */
+    public function boot(): void
+    {
+        // ==================== Database ====================
+        Schema::defaultStringLength(191);
+        
+        // ==================== HTTPS (Production) ====================
+        if (config('app.env') === 'production') {
+            URL::forceScheme('https');
+        }
+
+        // ==================== Pagination ====================
+        Paginator::defaultView('components.ui.pagination');
+        Paginator::defaultSimpleView('components.ui.simple-pagination');
+
+        // ==================== Blade Directives ====================
+        
+        // Format Currency
+        Blade::directive('money', function ($expression) {
+            return "<?php echo number_format($expression, 2) . ' ر.س'; ?>";
+        });
+
+        // Format Date Arabic
+        Blade::directive('dateArabic', function ($expression) {
+            return "<?php echo \Carbon\Carbon::parse($expression)->locale('ar')->translatedFormat('d F Y'); ?>";
+        });
+
+        // Time Ago Arabic
+        Blade::directive('timeAgo', function ($expression) {
+            return "<?php echo \Carbon\Carbon::parse($expression)->locale('ar')->diffForHumans(); ?>";
+        });
+
+        // Check Role
+        Blade::if('role', function ($role) {
+            return auth()->check() && auth()->user()->hasRole($role);
+        });
+
+        // Check Permission
+        Blade::if('permission', function ($permission) {
+            return auth()->check() && auth()->user()->can($permission);
+        });
+
+        // Check User Type
+        Blade::if('userType', function ($type) {
+            return auth()->check() && auth()->user()->user_type === $type;
+        });
+
+        // Is Admin
+        Blade::if('admin', function () {
+            return auth()->check() && auth()->user()->isAdmin();
+        });
+
+        // Is Branch
+        Blade::if('branch', function () {
+            return auth()->check() && auth()->user()->isBranch();
+        });
+
+        // Is Customer
+        Blade::if('customer', function () {
+            return auth()->check() && auth()->user()->isCustomer();
+        });
+
+        // ==================== View Composers ====================
+        
+        // Share cart count across all views
+        View::composer('*', function ($view) {
+            //if (auth()->check()) {
+             //   $cartCount = Cache::remember('cart_count_' . auth()->id(), 300, function () {
+             //       return \App\Models\CartItem::whereHas('cart', function ($q) {
+                //        $q->where('user_id', auth()->id());
+              //      })->count();
+          //      });
+              //  $view->with('cartCount', $cartCount);
+          //  }
+        });
+
+        // Share notification count
+        View::composer('*', function ($view) {
+        //    if (auth()->check()) {
+               // $unreadNotifications = Cache::remember('unread_notifications_' . auth()->id(), 60, function () {
+                  //  return \App\Models\Notification::where('user_id', auth()->id())
+                    //    ->where('is_read', false)
+                    //    ->count();
+             //   });
+              //  $view->with('unreadNotifications', $unreadNotifications);
+           // }
+        });
+
+        // Share platform settings
+        View::composer('*', function ($view) {
+         //   $settings = Cache::remember('platform_settings', 86400, function () {
+            //    return [
+                 //   'site_name' => config('app.name', 'منصتي'),
+                  //  'site_logo' => null,
+                //    'contact_email' => 'info@platform.com',
+                //    'contact_phone' => '+966 5xxxxxxxx',
+                 //   'social_facebook' => '#',
+                 //   'social_twitter' => '#',
+               //     'social_instagram' => '#',
+        //            'social_whatsapp' => '#',
+          //      ];
+      //      });
+          //  $view->with('platformSettings', $settings);
+        });
+
+        // ==================== Model Observers ====================
+        
+        \App\Models\User::observe(\App\Observers\UserObserver::class);
+    }
+}
+<?php
+
+namespace App\Providers;
+
+use App\Models\SupportTicket;
+use App\Policies\TicketPolicy;
+use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
+use Illuminate\Support\Facades\Gate;
+
+class AuthServiceProvider extends ServiceProvider
+{
+    /**
+     * The model to policy mappings for the application.
+     *
+     * @var array<class-string, class-string>
+     */
+    protected $policies = [
+        SupportTicket::class => TicketPolicy::class, // ✅ إضافة هذا السطر
+    ];
+
+    /**
+     * Register any authentication / authorization services.
+     */
+    public function boot(): void
+    {
+        $this->registerPolicies();
+
+        // Super Admin has all permissions (bypass all checks)
+        Gate::before(function ($user, $ability) {
+            if ($user->isSuperAdmin()) {
+                return true;
+            }
+        });
+
+        // Define Gates for specific abilities
+        Gate::define('view-dashboard', function ($user) {
+            return $user->isActive();
+        });
+
+        Gate::define('manage-users', function ($user) {
+            return $user->isAdmin();
+        });
+
+        Gate::define('manage-branches', function ($user) {
+            return $user->isAdmin() || $user->isSupportAgent();
+        });
+
+        Gate::define('manage-products', function ($user) {
+            return $user->isAdmin() || $user->isBranch();
+        });
+
+        Gate::define('manage-orders', function ($user) {
+            return $user->isAdmin() || $user->isBranch() || $user->isSupportAgent();
+        });
+
+        Gate::define('view-reports', function ($user) {
+            return $user->isAdmin() || $user->isBranch();
+        });
+
+        Gate::define('manage-settings', function ($user) {
+            return $user->isAdmin();
+        });
+
+        Gate::define('access-admin', function ($user) {
+            return $user->isAdmin();
+        });
+
+        Gate::define('access-branch-panel', function ($user) {
+            return $user->isBranch() && $user->isActive();
+        });
+
+        Gate::define('access-support-panel', function ($user) {
+            return $user->isSupportAgent() && $user->isActive();
+        });
+    }
+}
+<?php
+
+namespace App\Providers;
+
+use App\Models\SupportTicket;
+use App\Policies\TicketPolicy;
+use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
+use Illuminate\Support\Facades\Gate;
+
+class AuthServiceProvider extends ServiceProvider
+{
+    /**
+     * The model to policy mappings for the application.
+     *
+     * @var array<class-string, class-string>
+     */
+    protected $policies = [
+        SupportTicket::class => TicketPolicy::class, // ✅ إضافة هذا السطر
+    ];
+
+    /**
+     * Register any authentication / authorization services.
+     */
+    public function boot(): void
+    {
+        $this->registerPolicies();
+
+        // Super Admin has all permissions (bypass all checks)
+        Gate::before(function ($user, $ability) {
+            if ($user->isSuperAdmin()) {
+                return true;
+            }
+        });
+
+        // Define Gates for specific abilities
+        Gate::define('view-dashboard', function ($user) {
+            return $user->isActive();
+        });
+
+        Gate::define('manage-users', function ($user) {
+            return $user->isAdmin();
+        });
+
+        Gate::define('manage-branches', function ($user) {
+            return $user->isAdmin() || $user->isSupportAgent();
+        });
+
+        Gate::define('manage-products', function ($user) {
+            return $user->isAdmin() || $user->isBranch();
+        });
+
+        Gate::define('manage-orders', function ($user) {
+            return $user->isAdmin() || $user->isBranch() || $user->isSupportAgent();
+        });
+
+        Gate::define('view-reports', function ($user) {
+            return $user->isAdmin() || $user->isBranch();
+        });
+
+        Gate::define('manage-settings', function ($user) {
+            return $user->isAdmin();
+        });
+
+        Gate::define('access-admin', function ($user) {
+            return $user->isAdmin();
+        });
+
+        Gate::define('access-branch-panel', function ($user) {
+            return $user->isBranch() && $user->isActive();
+        });
+
+        Gate::define('access-support-panel', function ($user) {
+            return $user->isSupportAgent() && $user->isActive();
+        });
+    }
+}<?php
+
+namespace App\Providers;
+
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Route;
+
+class RouteServiceProvider extends ServiceProvider
+{
+    /**
+     * The path to your application's "home" route.
+     *
+     * Typically, users are redirected here after authentication.
+     *
+     * @var string
+     */
+    public const HOME = '/dashboard';
+
+    /**
+     * Define your route model bindings, pattern filters, and other route configuration.
+     */
+    public function boot(): void
+    {
+        RateLimiter::for('api', function (Request $request) {
+            return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
+        });
+
+        $this->routes(function () {
+            Route::middleware('api')
+                ->prefix('api')
+                ->group(base_path('routes/api.php'));
+
+            Route::middleware('web')
+                ->group(base_path('routes/web.php'));
+        });
+    }
+}

@@ -1,0 +1,1291 @@
+<?php
+
+namespace App\Services\Maps\Drivers;
+
+use App\Contracts\Maps\DirectionsInterface;
+use App\Contracts\Maps\DistanceInterface;
+use App\Contracts\Maps\GeocodingInterface;
+use App\Exceptions\Maps\MapException;
+use App\Support\Maps\DTO\Coordinate;
+use App\Support\Maps\DTO\DistanceResult;
+use App\Support\Maps\DTO\GeocodingResult;
+use App\Support\Maps\DTO\RouteResult;
+use App\Support\Maps\DTO\RouteStep;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Google Maps Platform — Premium.
+ *
+ * APIs المستخدمة:
+ *  - Geocoding API
+ *  - Distance Matrix API
+ *  - Directions API
+ */
+class GoogleMapsDriver implements GeocodingInterface, DistanceInterface, DirectionsInterface
+{
+    public function __construct(
+        private readonly string $apiKey,
+        private readonly string $language = 'ar',
+        private readonly string $region = 'SA',
+    ) {
+        if (empty($this->apiKey)) {
+            throw MapException::providerUnavailable('google');
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // Geocoding
+    // ═══════════════════════════════════════════════════════════════
+
+    public function geocode(string $address, ?string $country = null): ?GeocodingResult
+    {
+        $cacheKey = 'maps.google.geocode.' . md5("{$address}|{$country}");
+
+        return Cache::remember($cacheKey, now()->addDays(7), function () use ($address, $country) {
+            $response = Http::timeout(10)
+                ->get('https://maps.googleapis.com/maps/api/geocode/json', [
+                    'address' => $address,
+                    'language' => $this->language,
+                    'region' => $this->region,
+                    'key' => $this->apiKey,
+                ]);
+
+            $data = $response->json();
+            if (($data['status'] ?? '') !== 'OK' || empty($data['results'])) {
+                Log::info('Google geocode: no result', ['status' => $data['status'] ?? null]);
+                return null;
+            }
+
+            $result = $data['results'][0];
+            $location = $result['geometry']['location'];
+
+            return new GeocodingResult(
+                coordinate: new Coordinate((float) $location['lat'], (float) $location['lng']),
+                formattedAddress: $result['formatted_address'],
+                provider: 'google',
+                components: $this->extractComponents($result['address_components']),
+                placeId: $result['place_id'] ?? null,
+            );
+        });
+    }
+
+    public function reverseGeocode(float $lat, float $lng): ?GeocodingResult
+    {
+        $cacheKey = 'maps.google.reverse.' . md5("{$lat}|{$lng}");
+
+        return Cache::remember($cacheKey, now()->addDays(7), function () use ($lat, $lng) {
+            $response = Http::timeout(10)
+                ->get('https://maps.googleapis.com/maps/api/geocode/json', [
+                    'latlng' => "{$lat},{$lng}",
+                    'language' => $this->language,
+                    'key' => $this->apiKey,
+                ]);
+
+            $data = $response->json();
+            if (($data['status'] ?? '') !== 'OK' || empty($data['results'])) return null;
+
+            $result = $data['results'][0];
+
+            return new GeocodingResult(
+                coordinate: new Coordinate($lat, $lng),
+                formattedAddress: $result['formatted_address'],
+                provider: 'google',
+                components: $this->extractComponents($result['address_components']),
+                placeId: $result['place_id'] ?? null,
+            );
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // Distance Matrix
+    // ═══════════════════════════════════════════════════════════════
+
+    public function distance(Coordinate $origin, Coordinate $destination): DistanceResult
+    {
+        $cacheKey = 'maps.google.distance.' . md5($origin->toString() . '|' . $destination->toString());
+
+        return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($origin, $destination) {
+            $response = Http::timeout(10)
+                ->get('https://maps.googleapis.com/maps/api/distancematrix/json', [
+                    'origins' => $origin->toString(),
+                    'destinations' => $destination->toString(),
+                    'language' => $this->language,
+                    'mode' => 'driving',
+                    'key' => $this->apiKey,
+                ]);
+
+            $element = $response->json('rows.0.elements.0');
+            if (!$element || ($element['status'] ?? '') !== 'OK') {
+                throw MapException::apiError('google', 'Distance Matrix failed');
+            }
+
+            return new DistanceResult(
+                distanceKm: round($element['distance']['value'] / 1000, 3),
+                durationMinutes: (int) round($element['duration']['value'] / 60),
+                provider: 'google',
+                distanceMeters: (float) $element['distance']['value'],
+                durationSeconds: (int) $element['duration']['value'],
+                trafficLevel: $element['duration_in_traffic'] ?? null ? 'live' : null,
+            );
+        });
+    }
+
+    public function matrix(Coordinate $origin, array $destinations): array
+    {
+        if (empty($destinations)) return [];
+
+        $destinationsStr = implode('|', array_map(fn($c) => $c->toString(), $destinations));
+
+        $response = Http::timeout(15)
+            ->get('https://maps.googleapis.com/maps/api/distancematrix/json', [
+                'origins' => $origin->toString(),
+                'destinations' => $destinationsStr,
+                'language' => $this->language,
+                'mode' => 'driving',
+                'key' => $this->apiKey,
+            ]);
+
+        $elements = $response->json('rows.0.elements') ?? [];
+
+        return array_map(function ($el, $i) use ($destinations) {
+            if (($el['status'] ?? '') !== 'OK') {
+                return new DistanceResult(
+                    distanceKm: 0, durationMinutes: 0, provider: 'google'
+                );
+            }
+            return new DistanceResult(
+                distanceKm: round($el['distance']['value'] / 1000, 3),
+                durationMinutes: (int) round($el['duration']['value'] / 60),
+                provider: 'google',
+                distanceMeters: (float) $el['distance']['value'],
+                durationSeconds: (int) $el['duration']['value'],
+            );
+        }, $elements, array_keys($elements));
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // Directions
+    // ═══════════════════════════════════════════════════════════════
+
+    public function route(Coordinate $origin, Coordinate $destination): ?RouteResult
+    {
+        $cacheKey = 'maps.google.route.' . md5($origin->toString() . '|' . $destination->toString());
+
+        return Cache::remember($cacheKey, now()->addHours(6), function () use ($origin, $destination) {
+            $response = Http::timeout(10)
+                ->get('https://maps.googleapis.com/maps/api/directions/json', [
+                    'origin' => $origin->toString(),
+                    'destination' => $destination->toString(),
+                    'language' => $this->language,
+                    'mode' => 'driving',
+                    'key' => $this->apiKey,
+                ]);
+
+            $data = $response->json();
+            if (($data['status'] ?? '') !== 'OK' || empty($data['routes'])) return null;
+
+            $route = $data['routes'][0];
+            $leg = $route['legs'][0];
+
+            $steps = collect($leg['steps'] ?? [])
+                ->map(fn($s) => new RouteStep(
+                    instruction: strip_tags($s['html_instructions'] ?? ''),
+                    distanceMeters: (float) ($s['distance']['value'] ?? 0),
+                    durationSeconds: (int) ($s['duration']['value'] ?? 0),
+                    maneuver: $s['maneuver'] ?? null,
+                ))
+                ->toArray();
+
+            return new RouteResult(
+                distanceKm: round($leg['distance']['value'] / 1000, 3),
+                durationMinutes: (int) round($leg['duration']['value'] / 60),
+                polyline: $route['overview_polyline']['points'] ?? '',
+                provider: 'google',
+                steps: $steps,
+                origin: $origin,
+                destination: $destination,
+                bounds: $route['bounds'] ?? null,
+            );
+        });
+    }
+
+    public function getProviderName(): string
+    {
+        return 'google';
+    }
+
+    private function extractComponents(array $components): array
+    {
+        $result = [];
+        foreach ($components as $component) {
+            $type = $component['types'][0] ?? null;
+            if ($type) {
+                $result[$type] = $component['long_name'];
+            }
+        }
+        return [
+            'city' => $result['locality'] ?? $result['administrative_area_level_2'] ?? null,
+            'district' => $result['sublocality'] ?? $result['neighborhood'] ?? null,
+            'street' => $result['route'] ?? null,
+            'building' => $result['street_number'] ?? null,
+            'postal_code' => $result['postal_code'] ?? null,
+            'country' => $result['country'] ?? null,
+            'country_code' => isset($result['country']) ? strtolower(substr($result['country'], 0, 2)) : null,
+            'state' => $result['administrative_area_level_1'] ?? null,
+        ];
+    }
+}
+<?php
+
+namespace App\Services\Maps\Drivers;
+
+use App\Contracts\Maps\DistanceInterface;
+use App\Support\Maps\DTO\Coordinate;
+use App\Support\Maps\DTO\DistanceResult;
+
+class HaversineDriver implements DistanceInterface
+{
+    private const EARTH_RADIUS_KM = 6371.0;
+
+    public function __construct(
+        private readonly float $roadFactor = 1.30,
+        private readonly int $avgSpeedKmh = 40,
+    ) {}
+
+    public function distance(Coordinate $origin, Coordinate $destination): DistanceResult
+    {
+        $directKm = $this->haversine(
+            $origin->latitude, $origin->longitude,
+            $destination->latitude, $destination->longitude,
+        );
+
+        $estimatedKm = round($directKm * $this->roadFactor, 3);
+        $durationMinutes = (int) max(1, round(($estimatedKm / $this->avgSpeedKmh) * 60));
+
+        return new DistanceResult(
+            distanceKm:      $estimatedKm,
+            durationMinutes: $durationMinutes,
+            provider:        'haversine',
+            distanceMeters:  $estimatedKm * 1000,
+            durationSeconds: $durationMinutes * 60,
+        );
+    }
+
+    public function matrix(Coordinate $origin, array $destinations): array
+    {
+        return array_map(
+            fn(Coordinate $dest) => $this->distance($origin, $dest),
+            $destinations,
+        );
+    }
+
+    public function getProviderName(): string
+    {
+        return 'haversine';
+    }
+
+    public function directDistanceKm(Coordinate $a, Coordinate $b): float
+    {
+        return $this->haversine($a->latitude, $a->longitude, $b->latitude, $b->longitude);
+    }
+
+    private function haversine(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        $lat1Rad  = deg2rad($lat1);
+        $lat2Rad  = deg2rad($lat2);
+        $deltaLat = deg2rad($lat2 - $lat1);
+        $deltaLng = deg2rad($lng2 - $lng1);
+
+        $a = sin($deltaLat / 2) ** 2
+            + cos($lat1Rad) * cos($lat2Rad) * sin($deltaLng / 2) ** 2;
+
+        return self::EARTH_RADIUS_KM * 2 * asin(sqrt($a));
+    }
+}
+<?php
+
+namespace App\Services\Maps\Drivers;
+
+use App\Contracts\Maps\DirectionsInterface;
+use App\Contracts\Maps\DistanceInterface;
+use App\Contracts\Maps\GeocodingInterface;
+use App\Exceptions\Maps\MapException;
+use App\Support\Maps\DTO\Coordinate;
+use App\Support\Maps\DTO\DistanceResult;
+use App\Support\Maps\DTO\GeocodingResult;
+use App\Support\Maps\DTO\RouteResult;
+use App\Support\Maps\DTO\RouteStep;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Mapbox — بديل Google الأرخص.
+ *
+ * المميزات:
+ *  - 100k طلب مجاني/شهر
+ *  - جودة ممتازة
+ *  - واجهات نظيفة
+ *
+ * العيوب:
+ *  - تغطية أقل دقة في بعض المدن العربية الصغيرة
+ */
+class MapboxDriver implements GeocodingInterface, DistanceInterface, DirectionsInterface
+{
+    public function __construct(
+        private readonly string $accessToken,
+        private readonly string $language = 'ar',
+        private readonly string $country = 'sa',
+    ) {
+        if (empty($this->accessToken)) {
+            throw MapException::providerUnavailable('mapbox');
+        }
+    }
+
+    public function geocode(string $address, ?string $country = null): ?GeocodingResult
+    {
+        $country = $country ?? $this->country;
+        $cacheKey = 'maps.mapbox.geocode.' . md5("{$address}|{$country}");
+
+        return Cache::remember($cacheKey, now()->addDays(7), function () use ($address, $country) {
+            $response = Http::timeout(10)
+                ->get('https://api.mapbox.com/geocoding/v5/mapbox.places/' . urlencode($address) . '.json', [
+                    'access_token' => $this->accessToken,
+                    'language' => $this->language,
+                    'country' => $country,
+                    'limit' => 1,
+                ]);
+
+            $feature = $response->json('features.0');
+            if (!$feature) return null;
+
+            [$lng, $lat] = $feature['center'];
+
+            return new GeocodingResult(
+                coordinate: new Coordinate((float) $lat, (float) $lng),
+                formattedAddress: $feature['place_name'] ?? $address,
+                provider: 'mapbox',
+                components: $this->extractComponents($feature['context'] ?? []),
+                placeId: $feature['id'] ?? null,
+            );
+        });
+    }
+
+    public function reverseGeocode(float $lat, float $lng): ?GeocodingResult
+    {
+        $cacheKey = 'maps.mapbox.reverse.' . md5("{$lat}|{$lng}");
+
+        return Cache::remember($cacheKey, now()->addDays(7), function () use ($lat, $lng) {
+            $response = Http::timeout(10)
+                ->get("https://api.mapbox.com/geocoding/v5/mapbox.places/{$lng},{$lat}.json", [
+                    'access_token' => $this->accessToken,
+                    'language' => $this->language,
+                ]);
+
+            $feature = $response->json('features.0');
+            if (!$feature) return null;
+
+            return new GeocodingResult(
+                coordinate: new Coordinate($lat, $lng),
+                formattedAddress: $feature['place_name'] ?? "{$lat},{$lng}",
+                provider: 'mapbox',
+                components: $this->extractComponents($feature['context'] ?? []),
+                placeId: $feature['id'] ?? null,
+            );
+        });
+    }
+
+    public function distance(Coordinate $origin, Coordinate $destination): DistanceResult
+    {
+        $cacheKey = 'maps.mapbox.distance.' . md5($origin->toString() . '|' . $destination->toString());
+
+        return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($origin, $destination) {
+            $coords = "{$origin->longitude},{$origin->latitude};{$destination->longitude},{$destination->latitude}";
+            $response = Http::timeout(10)
+                ->get("https://api.mapbox.com/directions/v5/mapbox/driving/{$coords}", [
+                    'access_token' => $this->accessToken,
+                    'overview' => 'false',
+                ]);
+
+            $route = $response->json('routes.0');
+            if (!$route) {
+                throw MapException::apiError('mapbox', 'No route found');
+            }
+
+            return new DistanceResult(
+                distanceKm: round($route['distance'] / 1000, 3),
+                durationMinutes: (int) round($route['duration'] / 60),
+                provider: 'mapbox',
+                distanceMeters: (float) $route['distance'],
+                durationSeconds: (int) $route['duration'],
+            );
+        });
+    }
+
+    public function matrix(Coordinate $origin, array $destinations): array
+    {
+        // Mapbox Matrix API يدعم حتى 25 نقطة
+        if (empty($destinations)) return [];
+
+        $coords = $origin->toString();
+        foreach ($destinations as $d) {
+            $coords .= ';' . $d->toString();
+        }
+
+        try {
+            $response = Http::timeout(15)
+                ->get("https://api.mapbox.com/directions-matrix/v1/mapbox/driving/{$coords}", [
+                    'access_token' => $this->accessToken,
+                    'sources' => '0',
+                    'annotations' => 'distance,duration',
+                ]);
+
+            $distances = $response->json('distances.0') ?? [];
+            $durations = $response->json('durations.0') ?? [];
+
+            $results = [];
+            foreach ($destinations as $i => $dest) {
+                $idx = $i + 1; // 0 = origin
+                $dist = $distances[$idx] ?? 0;
+                $dur = $durations[$idx] ?? 0;
+
+                $results[] = new DistanceResult(
+                    distanceKm: round($dist / 1000, 3),
+                    durationMinutes: (int) round($dur / 60),
+                    provider: 'mapbox',
+                    distanceMeters: (float) $dist,
+                    durationSeconds: (int) $dur,
+                );
+            }
+            return $results;
+        } catch (\Throwable $e) {
+            Log::warning('Mapbox matrix failed', ['error' => $e->getMessage()]);
+            return array_map(
+                fn($d) => $this->distance($origin, $d),
+                $destinations,
+            );
+        }
+    }
+
+    public function route(Coordinate $origin, Coordinate $destination): ?RouteResult
+    {
+        $cacheKey = 'maps.mapbox.route.' . md5($origin->toString() . '|' . $destination->toString());
+
+        return Cache::remember($cacheKey, now()->addHours(6), function () use ($origin, $destination) {
+            $coords = "{$origin->longitude},{$origin->latitude};{$destination->longitude},{$destination->latitude}";
+            $response = Http::timeout(10)
+                ->get("https://api.mapbox.com/directions/v5/mapbox/driving/{$coords}", [
+                    'access_token' => $this->accessToken,
+                    'geometries' => 'polyline',
+                    'overview' => 'full',
+                    'steps' => 'true',
+                ]);
+
+            $route = $response->json('routes.0');
+            if (!$route) return null;
+
+            $steps = collect($route['legs.0']['steps'] ?? [])
+                ->map(fn($s) => new RouteStep(
+                    instruction: $s['maneuver']['instruction'] ?? 'متابعة',
+                    distanceMeters: (float) ($s['distance'] ?? 0),
+                    durationSeconds: (int) ($s['duration'] ?? 0),
+                    maneuver: $s['maneuver']['type'] ?? null,
+                ))
+                ->toArray();
+
+            return new RouteResult(
+                distanceKm: round($route['distance'] / 1000, 3),
+                durationMinutes: (int) round($route['duration'] / 60),
+                polyline: $route['geometry'] ?? '',
+                provider: 'mapbox',
+                steps: $steps,
+                origin: $origin,
+                destination: $destination,
+            );
+        });
+    }
+
+    public function getProviderName(): string
+    {
+        return 'mapbox';
+    }
+
+    private function extractComponents(array $context): array
+    {
+        $result = ['city' => null, 'district' => null, 'street' => null, 'country' => null];
+        foreach ($context as $item) {
+            $id = $item['id'] ?? '';
+            if (str_starts_with($id, 'place.')) $result['city'] = $item['text'] ?? null;
+            if (str_starts_with($id, 'neighborhood.')) $result['district'] = $item['text'] ?? null;
+            if (str_starts_with($id, 'country.')) $result['country'] = $item['text'] ?? null;
+        }
+        return $result;
+    }
+}
+<?php
+
+namespace App\Services\Maps\Drivers;
+
+use App\Contracts\Maps\GeocodingInterface;
+use App\Exceptions\Maps\GeocodingException;
+use App\Support\Maps\DTO\Coordinate;
+use App\Support\Maps\DTO\GeocodingResult;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Geocoding مجاني عبر OpenStreetMap Nominatim.
+ *
+ * القيود:
+ *  - 1 طلب/ثانية (rate limit) — لذلك نستخدم Cache
+ *  - يتطلب User-Agent واضح مع بريد تواصل
+ *  - جودة أقل من Google لكن مقبولة للمدن الكبرى
+ */
+class NominatimDriver implements GeocodingInterface
+{
+    private const CACHE_TTL_DAYS = 7;
+    private const CACHE_VERSION  = 'v2';   // ← لإبطال الكاش القديم الفاسد
+
+    public function __construct(
+        private readonly string $baseUrl = 'https://nominatim.openstreetmap.org',
+        private readonly string $userAgent = 'MultiBranchPlatform/1.0 (contact@yourdomain.com)',
+        private readonly string $defaultCountry = 'SA',
+        private readonly string $language = 'ar',
+    ) {}
+
+    public function geocode(string $address, ?string $country = null): ?GeocodingResult
+    {
+        $address = trim($address);
+        if ($address === '') return null;
+
+        $country  = strtoupper($country ?? $this->defaultCountry);
+        $cacheKey = 'maps.nominatim.geocode.' . self::CACHE_VERSION . '.' 
+                    . md5("{$address}|{$country}|{$this->language}");
+
+        // ✅ 1. اقرأ من الكاش إن وُجد
+        $cached = Cache::get($cacheKey);
+        if ($cached instanceof GeocodingResult) {
+            return $cached;
+        }
+
+        // ✅ 2. حاول الطلب
+        $result = $this->tryGeocode($address, $country);
+
+        // ✅ 3. خزّن فقط عند النجاح (لا تخزّن null أبدًا)
+        if ($result !== null) {
+            Cache::put($cacheKey, $result, now()->addDays(self::CACHE_TTL_DAYS));
+        }
+
+        return $result;
+    }
+
+    public function reverseGeocode(float $lat, float $lng): ?GeocodingResult
+    {
+        $cacheKey = 'maps.nominatim.reverse.' . self::CACHE_VERSION . '.' 
+                    . md5("{$lat}|{$lng}|{$this->language}");
+
+        // ✅ اقرأ من الكاش
+        $cached = Cache::get($cacheKey);
+        if ($cached instanceof GeocodingResult) {
+            return $cached;
+        }
+
+        // ✅ حاول الطلب
+        $result = $this->tryReverseGeocode($lat, $lng);
+
+        // ✅ خزّن عند النجاح فقط
+        if ($result !== null) {
+            Cache::put($cacheKey, $result, now()->addDays(self::CACHE_TTL_DAYS));
+        }
+
+        return $result;
+    }
+
+    public function getProviderName(): string
+    {
+        return 'nominatim';
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // Internal
+    // ═══════════════════════════════════════════════════════════════
+
+    private function tryGeocode(string $address, string $country): ?GeocodingResult
+    {
+        try {
+            $response = Http::withHeaders($this->headers())
+                ->connectTimeout(8)
+                ->timeout(20)
+                ->retry(2, 500, function ($exception) {
+                    return $exception instanceof \Illuminate\Http\Client\ConnectionException;
+                }, throw: false)
+                ->get("{$this->baseUrl}/search", [
+                    'q'              => $address,
+                    'countrycodes'   => strtolower($country),
+                    'format'         => 'json',
+                    'addressdetails' => 1,
+                    'limit'          => 1,
+                ]);
+
+            if (!$response->successful()) {
+                Log::warning('Nominatim HTTP error', [
+                    'address' => $address,
+                    'status'  => $response->status(),
+                    'body'    => substr($response->body(), 0, 300),
+                ]);
+                return null;
+            }
+
+            $json = $response->json();
+            if (empty($json) || !isset($json[0]['lat'], $json[0]['lon'])) {
+                Log::info('Nominatim: no result', [
+                    'address' => $address,
+                    'country' => $country,
+                ]);
+                return null;
+            }
+
+            $data = $json[0];
+
+            Log::info('Nominatim OK', [
+                'address' => $address,
+                'lat'     => $data['lat'],
+                'lon'     => $data['lon'],
+            ]);
+
+            return new GeocodingResult(
+                coordinate: new Coordinate((float) $data['lat'], (float) $data['lon']),
+                formattedAddress: $data['display_name'] ?? $address,
+                provider: 'nominatim',
+                components: $this->normalizeComponents($data['address'] ?? []),
+                placeId: (string) ($data['place_id'] ?? ''),
+            );
+
+        } catch (\Throwable $e) {
+            Log::warning('Nominatim geocode failed', [
+                'address' => $address,
+                'country' => $country,
+                'error'   => $e->getMessage(),
+                'class'   => get_class($e),
+            ]);
+            return null;
+        }
+    }
+
+    private function tryReverseGeocode(float $lat, float $lng): ?GeocodingResult
+    {
+        try {
+            $response = Http::withHeaders($this->headers())
+                ->connectTimeout(8)
+                ->timeout(20)
+                ->retry(2, 500, function ($exception) {
+                    return $exception instanceof \Illuminate\Http\Client\ConnectionException;
+                }, throw: false)
+                ->get("{$this->baseUrl}/reverse", [
+                    'lat'            => $lat,
+                    'lon'            => $lng,
+                    'format'         => 'json',
+                    'addressdetails' => 1,
+                ]);
+
+            if (!$response->successful() || !$response->json('display_name')) {
+                return null;
+            }
+
+            $data = $response->json();
+
+            return new GeocodingResult(
+                coordinate: new Coordinate($lat, $lng),
+                formattedAddress: $data['display_name'],
+                provider: 'nominatim',
+                components: $this->normalizeComponents($data['address'] ?? []),
+                placeId: (string) ($data['place_id'] ?? ''),
+            );
+
+        } catch (\Throwable $e) {
+            Log::warning('Nominatim reverse geocode failed', [
+                'lat'   => $lat,
+                'lng'   => $lng,
+                'error' => $e->getMessage(),
+            ]);
+            return null;
+        }
+    }
+
+    private function headers(): array
+    {
+        return [
+            'User-Agent'      => $this->userAgent,
+            'Accept-Language' => $this->language,
+            'Accept'          => 'application/json',
+        ];
+    }
+
+    private function normalizeComponents(array $address): array
+    {
+        return [
+            'city'         => $address['city'] ?? $address['town'] ?? $address['village'] ?? null,
+            'district'     => $address['suburb'] ?? $address['neighbourhood'] ?? $address['quarter'] ?? null,
+            'street'       => $address['road'] ?? $address['street'] ?? null,
+            'building'     => $address['house_number'] ?? null,
+            'postal_code'  => $address['postcode'] ?? null,
+            'country'      => $address['country'] ?? null,
+            'country_code' => $address['country_code'] ?? null,
+            'state'        => $address['state'] ?? $address['region'] ?? null,
+        ];
+    
+    <?php
+
+namespace App\Services\Maps\Drivers;
+
+use App\Contracts\Maps\DirectionsInterface;
+use App\Support\Maps\DTO\Coordinate;
+use App\Support\Maps\DTO\RouteResult;
+use App\Support\Maps\DTO\RouteStep;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Routing مجاني عبر OSRM (Open Source Routing Machine).
+ *
+ * ملاحظات:
+ *  - السيرفر العام: router.project-osrm.org (للاستخدام الخفيف فقط)
+ *  - للإنتاج: self-host OSRM
+ *  - لا يحتاج API key
+ */
+class OsrmDriver implements DirectionsInterface
+{
+    public function __construct(
+        private readonly string $baseUrl = 'https://router.project-osrm.org',
+    ) {}
+
+    public function route(Coordinate $origin, Coordinate $destination): ?RouteResult
+    {
+        $cacheKey = 'maps.osrm.route.' . md5($origin->toString() . '|' . $destination->toString());
+
+        return Cache::remember($cacheKey, now()->addHours(6), function () use ($origin, $destination) {
+            try {
+                $coords = "{$origin->longitude},{$origin->latitude};{$destination->longitude},{$destination->latitude}";
+                $response = Http::timeout(10)
+                    ->get("{$this->baseUrl}/route/v1/driving/{$coords}", [
+                        'overview' => 'full',
+                        'geometries' => 'polyline',
+                        'steps' => 'true',
+                    ]);
+
+                if (!$response->successful() || $response->json('code') !== 'Ok') {
+                    return null;
+                }
+
+                $route = $response->json('routes.0');
+                if (!$route) return null;
+
+                $steps = collect($route['legs.0.steps'] ?? [])
+                    ->map(fn($s) => new RouteStep(
+                        instruction: $s['name'] ?? 'متابعة',
+                        distanceMeters: (float) ($s['distance'] ?? 0),
+                        durationSeconds: (int) ($s['duration'] ?? 0),
+                        maneuver: $s['maneuver']['type'] ?? null,
+                    ))
+                    ->toArray();
+
+                return new RouteResult(
+                    distanceKm: round(($route['distance'] ?? 0) / 1000, 3),
+                    durationMinutes: (int) round(($route['duration'] ?? 0) / 60),
+                    polyline: $route['geometry'] ?? '',
+                    provider: 'osrm',
+                    steps: $steps,
+                    origin: $origin,
+                    destination: $destination,
+                    bounds: $route['bounds'] ?? null,
+                );
+            } catch (\Throwable $e) {
+                Log::warning('OSRM route failed', ['error' => $e->getMessage()]);
+                return null;
+            }
+        });
+    }
+
+    public function getProviderName(): string
+    {
+        return 'osrm';
+    }
+}}
+}
+<?php
+
+namespace App\Services\Maps\Drivers;
+
+use App\Contracts\Maps\GeocodingInterface;
+use App\Support\Maps\DTO\Coordinate;
+use App\Support\Maps\DTO\GeocodingResult;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Photon — Geocoding مجاني من Komoot (يستخدم بيانات OpenStreetMap).
+ * لا يحتاج مفتاح API، ولا يفرض حد 1 طلب/ثانية الصارم مثل Nominatim.
+ */
+class PhotonDriver implements GeocodingInterface
+{
+    private const CACHE_TTL_DAYS = 7;
+    private const CACHE_VERSION  = 'v1';
+public function __construct(
+    private readonly string $baseUrl = 'https://photon.komoot.io',
+    private readonly string $userAgent = 'MultiBranchPlatform/1.0 (contact@yourdomain.com)',
+    private readonly string $language = 'ar',
+    private readonly string $defaultCountry = 'SA',   // ← ✅ أضف هذا
+) {}
+public function geocode(string $address, ?string $country = null): ?GeocodingResult
+{
+    $address = trim($address);
+    if ($address === '') return null;
+
+    $country = strtoupper($country ?? $this->defaultCountry);
+
+    $cacheKey = 'maps.photon.geocode.' . self::CACHE_VERSION . '.'
+                . md5("{$address}|{$country}");
+
+    // 1) الكاش
+    $cached = Cache::get($cacheKey);
+    if ($cached instanceof GeocodingResult) {
+        return $cached;
+    }
+
+    try {
+        $response = Http::withHeaders([
+            'User-Agent'      => $this->userAgent,
+            'Accept-Language' => 'ar,en',
+            'Accept'          => 'application/json',
+        ])
+            ->connectTimeout(8)
+            ->timeout(20)
+            ->retry(2, 500, fn($e) => $e instanceof \Illuminate\Http\Client\ConnectionException, throw: false)
+            ->get("{$this->baseUrl}/api", [
+                'q'     => $address,
+                'limit' => 5,
+                // لا يوجد lang هنا
+            ]);
+
+        if (!$response->successful()) {
+            Log::warning('Photon HTTP error', [
+                'address' => $address,
+                'status'  => $response->status(),
+                'body'    => substr($response->body(), 0, 300),
+            ]);
+            return null;
+        }
+
+        $features = $response->json('features', []);
+
+        if (!is_array($features) || empty($features)) {
+            Log::info('Photon: no features', ['address' => $address]);
+            return null;
+        }
+
+        // فلترة البلد
+        $filtered = array_values(array_filter($features, function ($f) use ($country) {
+            $cc = strtoupper($f['properties']['countrycode'] ?? '');
+            return $cc === '' || $cc === $country;   // ← اقبل النتائج بدون countrycode أيضًا
+        }));
+
+        if (empty($filtered)) {
+            Log::info('Photon: no result in target country', [
+                'address' => $address,
+                'country' => $country,
+                'found_codes' => array_map(
+                    fn($f) => $f['properties']['countrycode'] ?? null,
+                    $features
+                ),
+            ]);
+            return null;
+        }
+
+        $feature = $filtered[0];
+        $props   = $feature['properties'] ?? [];
+        $coords  = $feature['geometry']['coordinates'] ?? null;
+
+        if (!is_array($coords) || count($coords) < 2) {
+            Log::warning('Photon: invalid coordinates', [
+                'address' => $address,
+                'coords'  => $coords,
+            ]);
+            return null;
+        }
+
+        $result = new GeocodingResult(
+            coordinate: new Coordinate((float) $coords[1], (float) $coords[0]),
+            formattedAddress: $props['name'] ?? $address,
+            provider: 'photon',
+            components: $this->normalizeComponents($props),
+            placeId: (string) ($props['osm_id'] ?? ''),
+        );
+
+        Cache::put($cacheKey, $result, now()->addDays(self::CACHE_TTL_DAYS));
+
+        Log::info('Photon OK', [
+            'address'      => $address,
+            'country'      => $country,
+            'country_code' => $props['countrycode'] ?? null,
+            'lat'          => $coords[1],
+            'lon'          => $coords[0],
+        ]);
+
+        return $result;
+
+    } catch (\Throwable $e) {
+        Log::warning('Photon geocode failed', [
+            'address' => $address,
+            'country' => $country,
+            'error'   => $e->getMessage(),
+        ]);
+        return null;
+    }
+
+    // ⚠️ ضمان مطلق (لن يُنفَّذ، لكنه يُسكت PHP)
+    return null;
+}
+   public function reverseGeocode(float $lat, float $lng, ?string $country = null): ?GeocodingResult
+{
+    $country = strtoupper($country ?? $this->defaultCountry);
+    $cacheKey = 'maps.photon.reverse.' . self::CACHE_VERSION . '.'
+                . md5("{$lat}|{$lng}|{$country}");
+
+    $cached = Cache::get($cacheKey);
+    if ($cached instanceof GeocodingResult) return $cached;
+
+    try {
+        $response = Http::withHeaders([
+            'User-Agent'      => $this->userAgent,
+            'Accept-Language' => 'ar,en',
+            'Accept'          => 'application/json',
+        ])
+            ->connectTimeout(8)
+            ->timeout(20)
+            ->retry(2, 500, fn($e) => $e instanceof \Illuminate\Http\Client\ConnectionException, throw: false)
+            ->get("{$this->baseUrl}/reverse", [
+                'lat'   => $lat,
+                'lon'   => $lng,
+                'limit' => 1,
+            ]);
+
+        if (!$response->successful()) return null;
+
+        $features = $response->json('features', []);
+        if (empty($features)) return null;
+
+        $props = $features[0]['properties'] ?? [];
+
+        $result = new GeocodingResult(
+            coordinate: new Coordinate($lat, $lng),
+            formattedAddress: $props['name'] ?? "{$lat},{$lng}",
+            provider: 'photon',
+            components: $this->normalizeComponents($props),
+            placeId: (string) ($props['osm_id'] ?? ''),
+        );
+
+        Cache::put($cacheKey, $result, now()->addDays(self::CACHE_TTL_DAYS));
+        return $result;
+
+    } catch (\Throwable $e) {
+        Log::warning('Photon reverse failed', [
+            'lat' => $lat, 'lng' => $lng,
+            'error' => $e->getMessage(),
+        ]);
+        return null;
+    }
+}
+
+    public function getProviderName(): string
+    {
+        return 'photon';
+    }
+
+    private function normalizeComponents(array $props): array
+    {
+        return [
+            'city'         => $props['city'] ?? $props['county'] ?? $props['state'] ?? null,
+            'district'     => $props['district'] ?? $props['locality'] ?? null,
+            'street'       => $props['street'] ?? null,
+            'building'     => $props['housenumber'] ?? null,
+            'postal_code'  => $props['postcode'] ?? null,
+            'country'      => $props['country'] ?? null,
+            'country_code' => strtolower($props['countrycode'] ?? '') ?: null,
+            'state'        => $props['state'] ?? null,
+        ];
+    }
+}
+<?php
+
+namespace App\Services\Maps;
+
+use App\Contracts\Maps\DirectionsInterface;
+use App\Contracts\Maps\DistanceInterface;
+use App\Contracts\Maps\GeocodingInterface;
+use App\Exceptions\Maps\MapException;
+use App\Services\Maps\Drivers\GoogleMapsDriver;
+use App\Services\Maps\Drivers\HaversineDriver;
+use App\Services\Maps\Drivers\MapboxDriver;
+use App\Services\Maps\Drivers\NominatimDriver;
+use App\Services\Maps\Drivers\PhotonDriver;
+use App\Services\Maps\Drivers\OsrmDriver;
+use App\Support\Maps\DTO\Coordinate;
+use App\Support\Maps\DTO\DistanceResult;
+use App\Support\Maps\DTO\GeocodingResult;
+use App\Support\Maps\DTO\RouteResult;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * MapsManager — الواجهة الموحّدة للخرائط.
+ *
+ * الاستخدام:
+ *   app(MapsManager::class)->distance($a, $b);
+ *   app(MapsManager::class)->geocode('الرياض');
+ *   app(MapsManager::class)->route($a, $b);
+ *
+ * المميزات:
+ *   - يختار الـ driver المناسب من config
+ *   - fallback تلقائي إلى Haversine عند الفشل
+ *   - caching عبر drivers
+ *   - logging اختياري
+ */
+class MapsManager
+{
+    private ?GeocodingInterface $geocoder = null;
+    private ?DistanceInterface $distanceCalculator = null;
+    private ?DirectionsInterface $router = null;
+
+    public function __construct(
+        private readonly array $config,
+    ) {}
+
+    // ═══════════════════════════════════════════════════════════════
+    // Public API
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * حساب المسافة بين نقطتين
+     */
+    public function distance(Coordinate $origin, Coordinate $destination): DistanceResult
+    {
+        try {
+            $driver = $this->getDistanceCalculator();
+            $result = $driver->distance($origin, $destination);
+
+            $this->log('distance', [
+                'provider' => $driver->getProviderName(),
+                'origin' => $origin->toString(),
+                'destination' => $destination->toString(),
+                'km' => $result->distanceKm,
+            ]);
+
+            return $result;
+        } catch (\Throwable $e) {
+            return $this->fallbackDistance($origin, $destination, $e);
+        }
+    }
+
+    /**
+     * حساب مصفوفة مسافات
+     */
+    public function matrix(Coordinate $origin, array $destinations): array
+    {
+        try {
+            return $this->getDistanceCalculator()->matrix($origin, $destinations);
+        } catch (\Throwable $e) {
+            Log::warning('Maps matrix failed, falling back to haversine', [
+                'error' => $e->getMessage(),
+            ]);
+
+            $haversine = $this->createHaversineDriver();
+            return array_map(
+                fn($d) => $haversine->distance($origin, $d),
+                $destinations,
+            );
+        }
+    }
+
+    /**
+     * تحويل عنوان إلى إحداثيات
+     */
+    public function geocode(string $address, ?string $country = null): ?GeocodingResult
+    {
+        try {
+            return $this->getGeocoder()->geocode($address, $country);
+        } catch (\Throwable $e) {
+            Log::warning('Geocoding failed', [
+                'address' => $address,
+                'error' => $e->getMessage(),
+            ]);
+            return null;
+        }
+    }
+
+    /**
+     * تحويل إحداثيات إلى عنوان
+     */
+    public function reverseGeocode(float $lat, float $lng, ?string $country = null): ?GeocodingResult
+{
+    try {
+        return $this->getGeocoder()->reverseGeocode($lat, $lng, $country);
+    } catch (\Throwable $e) {
+        Log::warning('Reverse geocoding failed', [
+            'lat' => $lat, 'lng' => $lng,
+            'error' => $e->getMessage(),
+        ]);
+        return null;
+    }
+}
+
+    /**
+     * حساب المسار الكامل
+     */
+    public function route(Coordinate $origin, Coordinate $destination): ?RouteResult
+    {
+        try {
+            return $this->getRouter()->route($origin, $destination);
+        } catch (\Throwable $e) {
+            Log::warning('Routing failed', ['error' => $e->getMessage()]);
+            return null;
+        }
+    }
+
+    /**
+     * تفاصيل الـ provider النشط (للتشخيص)
+     */
+    public function info(): array
+    {
+        return [
+            'driver' => $this->config['driver'],
+            'geocoding_driver' => $this->getGeocoder()->getProviderName(),
+            'distance_driver' => $this->getDistanceCalculator()->getProviderName(),
+            'routing_driver' => $this->getRouter()->getProviderName(),
+            'fallback_enabled' => $this->config['fallback_to_haversine'] ?? true,
+        ];
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // Internal
+    // ═══════════════════════════════════════════════════════════════
+
+  private function getGeocoder(): GeocodingInterface
+{
+    if ($this->geocoder !== null) return $this->geocoder;
+
+    $driver = $this->config['geocoding_driver'] ?? 'photon';  // ← غيّر الافتراضي
+
+    return $this->geocoder = match ($driver) {
+        'google'      => $this->createGoogleDriver(),
+        'mapbox'      => $this->createMapboxDriver(),
+        'locationiq'  => $this->createLocationIqDriver(),
+        'photon'      => $this->createPhotonDriver(),   // ✅ جديد
+        'nominatim', 'default' => $this->createNominatimDriver(),
+        default => throw MapException::providerUnavailable($driver),
+    };
+}
+private function createPhotonDriver(): PhotonDriver
+{
+    $cfg = $this->config['photon'] ?? [];
+
+    return new PhotonDriver(
+        baseUrl:        $cfg['base_url']        ?? 'https://photon.komoot.io',
+        userAgent:      $cfg['user_agent']      ?? 'MultiBranchPlatform/1.0',
+        language:       $cfg['language']        ?? 'ar',
+        defaultCountry: $cfg['default_country'] ?? config('maps.default_country', 'SA'),
+    );
+}
+private function getDistanceCalculator(): DistanceInterface
+    {
+        if ($this->distanceCalculator !== null) return $this->distanceCalculator;
+
+        $driver = $this->config['distance_driver'] ?? 'haversine';
+
+        return $this->distanceCalculator = match ($driver) {
+            'google' => $this->createGoogleDriver(),
+            'mapbox' => $this->createMapboxDriver(),
+            'haversine', 'default' => $this->createHaversineDriver(),
+            default => throw MapException::providerUnavailable($driver),
+        };
+    }
+
+    private function getRouter(): DirectionsInterface
+    {
+        if ($this->router !== null) return $this->router;
+
+        $driver = $this->config['routing_driver'] ?? 'osrm';
+
+        return $this->router = match ($driver) {
+            'google' => $this->createGoogleDriver(),
+            'mapbox' => $this->createMapboxDriver(),
+            'osrm', 'default' => new OsrmDriver(
+                $this->config['osrm']['base_url'] ?? 'https://router.project-osrm.org',
+            ),
+            default => throw MapException::providerUnavailable($driver),
+        };
+    }
+
+    private function createHaversineDriver(): HaversineDriver
+    {
+        return new HaversineDriver(
+            roadFactor: (float) ($this->config['haversine']['road_factor'] ?? 1.30),
+            avgSpeedKmh: (int) ($this->config['haversine']['avg_speed_kmh'] ?? 40),
+        );
+    }
+
+   private function createNominatimDriver(): NominatimDriver
+{
+    $cfg = $this->config['nominatim'] ?? [];
+    return new NominatimDriver(
+        baseUrl:        $cfg['base_url']        ?? 'https://nominatim.openstreetmap.org',
+        userAgent:      $cfg['user_agent']      ?? 'MultiBranchPlatform/1.0',
+        defaultCountry: $cfg['default_country'] ?? config('maps.default_country', 'SA'),
+        language:       $cfg['language']        ?? 'ar',
+    );
+}
+
+    private function createGoogleDriver(): GoogleMapsDriver
+    {
+        $cfg = $this->config['google'] ?? [];
+        return new GoogleMapsDriver(
+            apiKey: $cfg['api_key'] ?? '',
+            language: $cfg['language'] ?? 'ar',
+            region: $cfg['region'] ?? 'SA',
+        );
+    }
+
+    private function createMapboxDriver(): MapboxDriver
+    {
+        $cfg = $this->config['mapbox'] ?? [];
+        return new MapboxDriver(
+            accessToken: $cfg['access_token'] ?? '',
+            language: $cfg['language'] ?? 'ar',
+            country: $cfg['country'] ?? 'sa',
+        );
+    }
+
+    private function fallbackDistance(Coordinate $origin, Coordinate $destination, \Throwable $e): DistanceResult
+    {
+        if (empty($this->config['fallback_to_haversine'])) {
+            throw $e;
+        }
+
+        Log::warning('Maps distance driver failed, falling back to haversine', [
+            'error' => $e->getMessage(),
+        ]);
+
+        return $this->createHaversineDriver()->distance($origin, $destination);
+    }
+
+    private function log(string $action, array $context): void
+    {
+        if (empty($this->config['log_requests'])) return;
+
+        Log::channel($this->config['log_channel'] ?? 'stack')
+            ->info("Maps: {$action}", $context);
+    }
+}

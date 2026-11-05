@@ -1,0 +1,70 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+/vendor/
+/node_modules/
+
+# Laravel runtime and generated files
+/bootstrap/cache/*.php
+/storage/logs/*
+/storage/debugbar/*
+/storage/framework/cache/*
+/storage/framework/sessions/*
+/storage/framework/views/*
+/storage/framework/testing/*
+
+# Keep required runtime directories
+!/storage/logs/.gitignore
+!/storage/framework/cache/.gitignore
+!/storage/framework/sessions/.gitignore
+!/storage/framework/views/.gitignore
+
+# Local database and backups
+/database/database.sqlite
+/database/backups/
+
+# Uploaded media - transferred separately
+/public/products_images/
+/public/category_image/
+/public/brand_image/
+/public/Hero_image/
+/public/avatars/
+/public/stores/
+/public/returns/
+/public/uploads/
+/public/upload/
+/public/agents_images/
+
+/storage/app/public/*
+
+# Public storage link
+/public/storage
+
+# Build files
+/public/build
+/public/hot
+
+# IDE
+/.idea/
+/.vscode/
+/.cursor/
+/.nova/
+/.zed/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Testing
+.phpunit.cache/
+.phpunit.result.cache
+
+# Composer authentication
+/auth.json

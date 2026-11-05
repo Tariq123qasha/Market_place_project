@@ -1,0 +1,597 @@
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+/**
+ * AgentSettings — إعدادات المندوب.
+ *
+ * المجموعة: agent
+ * تُدار من: /admin/settings/agent
+ */
+class AgentSettings extends Settings
+{
+    // ═══ المتطلبات الأساسية ═══
+    public bool $kyc_required;
+    public bool $two_factor_required;
+    public bool $shift_required;
+    public bool $gps_required;
+
+    // ═══ الورديات ═══
+    public int $default_shift_hours;
+    public int $max_shift_hours;
+    public int $break_minutes_per_shift;
+    public int $weekly_days_off;
+    public bool $allow_shift_swap;
+
+    // ═══ العمولة الافتراضية ═══
+    public string $default_commission_type;
+    public float $default_commission_value;
+
+    // ═══ المكافآت ═══
+    public float $speed_bonus_threshold_minutes;
+    public float $speed_bonus_amount;
+    public float $attendance_bonus_amount;
+    public float $no_complaint_bonus_amount;
+    public int $milestone_deliveries;
+    public float $milestone_bonus_amount;
+
+    // ═══ الخصومات ═══
+    public float $late_penalty_per_minute;
+    public float $failure_penalty;
+    public float $absence_penalty;
+    public float $complaint_penalty;
+
+    // ═══ الأداء ═══
+    public float $min_rating_threshold;
+    public int $max_complaints_before_review;
+    public int $max_absences_before_suspend;
+public int $recommended_tasks_limit;
+
+    // ═══ جديد — واجهة المستخدم ═══
+    public int $tasks_per_page;
+
+    public static function group(): string
+    {
+        return 'agent';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            // المتطلبات
+            'kyc_required'              => true,
+            'two_factor_required'       => false,
+            'shift_required'            => true,
+            'gps_required'              => true,
+
+            // الورديات
+            'default_shift_hours'       => 8,
+            'max_shift_hours'           => 12,
+            'break_minutes_per_shift'   => 60,
+            'weekly_days_off'           => 1,
+            'allow_shift_swap'          => true,
+
+            // العمولة
+            'default_commission_type'   => 'per_task',
+            'default_commission_value'  => 15.00,
+
+            // المكافآت
+            'speed_bonus_threshold_minutes' => 30,
+            'speed_bonus_amount'        => 3.00,
+            'attendance_bonus_amount'   => 100.00,
+            'no_complaint_bonus_amount' => 200.00,
+            'milestone_deliveries'      => 100,
+            'milestone_bonus_amount'    => 50.00,
+
+            // الخصومات
+            'late_penalty_per_minute'   => 0.50,
+            'failure_penalty'           => 5.00,
+            'absence_penalty'           => 50.00,
+            'complaint_penalty'         => 25.00,
+
+            // الأداء
+            'min_rating_threshold'      => 3.5,
+            'max_complaints_before_review' => 3,
+            'max_absences_before_suspend'  => 5,
+
+            // واجهة المستخدم
+            'tasks_per_page'            => 15,'recommended_tasks_limit' => 6,
+
+        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+/**
+ * BranchSettings — إعدادات البائعين/الفروع.
+ *
+ * المجموعة: branch
+ * تُدار من: /admin/settings/branch
+ */
+class BranchSettings extends Settings
+{
+    // ═══ التسجيل والموافقة ═══
+    public bool $allow_registration;
+    public bool $require_admin_approval;
+    public bool $require_documents;
+    public bool $require_tax_number;
+    public bool $require_commercial_registration;
+
+    // ═══ المنتجات ═══
+    public bool $auto_approve_products;
+    public bool $require_product_review;
+    public int $max_products_per_branch;
+    public int $max_images_per_product;
+    public int $max_variants_per_product;
+
+    // ═══ العمولة الافتراضية للبائع ═══
+    public float $default_commission_rate;
+    public string $default_commission_type; // percentage | fixed
+
+    // ═══ الاشتراك ═══
+    public bool $require_subscription;
+    public string $default_plan;
+    public int $trial_days;
+
+    // ═══ الإجازات ═══
+    public bool $allow_vacation_mode;
+    public int $max_vacation_days_per_year;
+    public bool $allow_orders_during_vacation;
+
+    // ═══ المستودعات ═══
+    public int $max_warehouses_per_branch;
+    public int $max_zones_per_branch;
+
+    // ═══ الحدود المالية ═══
+    public float $min_withdrawal_amount;
+    public int $holding_period_days;
+
+    // ═══ الوقت ═══
+    public int $max_name_changes_per_year;
+    public int $name_change_cooldown_days;
+
+    public static function group(): string
+    {
+        return 'branch';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            // التسجيل
+            'allow_registration'                    => true,
+            'require_admin_approval'                => true,
+            'require_documents'                     => true,
+            'require_tax_number'                    => false,
+            'require_commercial_registration'       => true,
+
+            // المنتجات
+            'auto_approve_products'                 => false,
+            'require_product_review'                => true,
+            'max_products_per_branch'               => 500,
+            'max_images_per_product'                => 10,
+            'max_variants_per_product'              => 50,
+
+            // العمولة
+            'default_commission_rate'               => 10.00,
+            'default_commission_type'               => 'percentage',
+
+            // الاشتراك
+            'require_subscription'                  => false,
+            'default_plan'                          => 'basic',
+            'trial_days'                            => 14,
+
+            // الإجازات
+            'allow_vacation_mode'                   => true,
+            'max_vacation_days_per_year'            => 30,
+            'allow_orders_during_vacation'          => false,
+
+            // المستودعات
+            'max_warehouses_per_branch'             => 5,
+            'max_zones_per_branch'                  => 10,
+
+            // المالية
+            'min_withdrawal_amount'                 => 100,
+            'holding_period_days'                   => 7,
+
+            // الوقت
+            'max_name_changes_per_year'             => 2,
+            'name_change_cooldown_days'             => 90,
+        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+/**
+ * DeliverySettings — إعدادات نظام التوصيل العامة.
+ *
+ * المجموعة: delivery
+ * تُدار من: /admin/settings/delivery
+ */
+class DeliverySettings extends Settings
+{
+    // ═══ العرض والقبول ═══
+    public int $offer_timeout_seconds;
+    public bool $auto_assign_enabled;
+    public int $auto_assign_sla_seconds;
+
+    // ═══ الحدود ═══
+    public int $max_attempts;
+    public int $max_daily_tasks;
+    public int $max_self_assign_daily;
+    public int $max_concurrent_tasks;
+    public int $max_assignment_radius_km;
+
+    // ═══ جديد — حد المهام المتاحة المعروضة للمندوب ═══
+    public int $available_tasks_limit;
+
+    // ═══ Zone Expansion ═══
+    public int $zone_expand_km_step;
+    public int $max_zone_expand_attempts;
+
+    // ═══ الرفض والتصعيد ═══
+    public int $max_rejections_before_review;
+    public int $max_rejections_before_escalation;
+
+    // ═══ POD ═══
+    public float $pod_otp_threshold;
+    public float $pod_id_verify_threshold;
+    public int $pod_otp_ttl_minutes;
+    public int $pod_max_distance_meters;
+
+    // ═══ المالية ═══
+    public int $holding_period_days;
+    public float $min_withdrawal_amount;
+    public float $self_assign_bonus_per_task;
+    public float $rto_compensation;
+
+    // ═══ SLA والتتبع ═══
+    public int $default_due_hours;
+    public int $location_retention_days;
+    public int $tracking_link_ttl_days;
+    // ═══ الحد الموصى به للمهام المقترحة على المندوب ═══
+
+    public static function group(): string
+    {
+        return 'delivery';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            // العرض والقبول
+            'offer_timeout_seconds'         => 300,
+            'auto_assign_enabled'           => true,
+            'auto_assign_sla_seconds'       => 30,
+
+            // الحدود
+            'max_attempts'                  => 3,
+            'max_daily_tasks'               => 50,
+            'max_self_assign_daily'         => 30,
+            'max_concurrent_tasks'          => 5,
+            'max_assignment_radius_km'      => 20,
+
+            // جديد
+            'available_tasks_limit'         => 50,
+
+            // Zone Expansion
+            'zone_expand_km_step'           => 5,
+            'max_zone_expand_attempts'      => 3,
+
+            // الرفض
+            'max_rejections_before_review'  => 3,
+            'max_rejections_before_escalation' => 5,
+
+            // POD
+            'pod_otp_threshold'             => 1000,
+            'pod_id_verify_threshold'       => 5000,
+            'pod_otp_ttl_minutes'           => 5,
+            'pod_max_distance_meters'       => 500,
+
+            // المالية
+            'holding_period_days'           => 7,
+            'min_withdrawal_amount'         => 100,
+            'self_assign_bonus_per_task'    => 5,
+            'rto_compensation'              => 10,
+
+            // SLA
+            'default_due_hours'             => 24,
+            'location_retention_days'       => 90,
+            'tracking_link_ttl_days'        => 7,        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+class EmailSettings extends Settings
+{
+    public string $mail_driver;
+    public string $mail_host;
+    public int $mail_port;
+    public string $mail_username;
+    public ?string $mail_password;
+    public string $mail_encryption;
+    public string $mail_from_name;
+    public string $mail_from_address;
+    public ?string $mail_logo;
+    public ?string $mail_signature;
+
+    public static function group(): string
+    {
+        return 'email';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'mail_driver' => 'smtp',
+            'mail_host' => 'smtp.mailtrap.io',
+            'mail_port' => 587,
+            'mail_username' => '',
+            'mail_password' => null,
+            'mail_encryption' => 'tls',
+            'mail_from_name' => 'منصتي',
+            'mail_from_address' => 'tariq2038qasha@gmail.com',
+            'mail_logo' => null,
+            'mail_signature' => 'مع تحيات فريق منصتي',
+        ];
+    }
+}
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+class GeneralSettings extends Settings
+{
+    public string $site_name;
+    public string $site_description;
+    public ?string $site_logo;
+    public ?string $site_logo_dark;
+    public ?string $site_favicon;
+    public string $contact_email;
+    public string $contact_phone;
+    public ?string $contact_address;
+    public string $timezone;
+    public string $default_language;
+    public string $default_currency;
+    public string $date_format;
+    public bool $maintenance_mode;
+    public ?string $maintenance_message;
+    public ?string $maintenance_allowed_ips;
+    public ?string $facebook_url;
+    public ?string $twitter_url;
+    public ?string $instagram_url;
+    public ?string $whatsapp_number;
+
+    public static function group(): string
+    {
+        return 'general';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'site_name' => 'منصتي',
+            'site_description' => 'منصة تجارة إلكترونية متعددة الفروع',
+            'site_logo' => null,
+            'site_logo_dark' => null,
+            'site_favicon' => null,
+            'contact_email' => 'info@platform.com',
+            'contact_phone' => '+966500000000',
+            'contact_address' => 'الرياض، المملكة العربية السعودية',
+            'timezone' => 'Asia/Riyadh',
+            'default_language' => 'ar',
+            'default_currency' => 'SAR',
+            'date_format' => 'Y-m-d',
+            'maintenance_mode' => false,
+            'maintenance_message' => 'المنصة قيد الصيانة حالياً، سنعود قريباً',
+            'maintenance_allowed_ips' => null,
+            'facebook_url' => null,
+            'twitter_url' => null,
+            'instagram_url' => null,
+            'whatsapp_number' => null,
+        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+class PaymentSettings extends Settings
+{
+    public array $supported_currencies;
+    public bool $cod_enabled;
+    public ?float $cod_fee;
+    public ?float $cod_min_amount;
+    public ?float $cod_max_amount;
+    public ?array $cod_allowed_cities;
+
+    public static function group(): string
+    {
+        return 'payment';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'supported_currencies' => ['SAR', 'USD', 'AED'],
+            'cod_enabled' => true,
+            'cod_fee' => 10.00,
+            'cod_min_amount' => 50,
+            'cod_max_amount' => 5000,
+            'cod_allowed_cities' => ['الرياض', 'جدة', 'الدمام', 'جيزان'],
+        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+class SecuritySettings extends Settings
+{
+    public int $session_lifetime_minutes;
+    public int $max_login_attempts;
+    public bool $force_2fa_for_branches;
+    public bool $allow_branch_registration;
+    public ?array $blocked_ips;
+    public ?string $cors_allowed_origins;
+    public ?string $csp_policy;
+
+    public static function group(): string
+    {
+        return 'security';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'session_lifetime_minutes' => 120,
+            'max_login_attempts' => 5,
+            'force_2fa_for_branchs' => false,
+            'allow_branch_registration' => true,
+            'blocked_ips' => [],
+            'cors_allowed_origins' => '*',
+            'csp_policy' => null,
+        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+class ShippingSettings extends Settings
+{
+    public string $platform_country;
+    public array $allowed_countries;
+    public float $default_weight_kg;
+    public ?float $default_box_length_cm;
+    public ?float $default_box_width_cm;
+    public ?float $default_box_height_cm;
+    public bool $international_shipping;
+    public ?string $shipping_policy_text;
+
+    public static function group(): string
+    {
+        return 'shipping';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'platform_country' => 'SA',
+            'allowed_countries' => ['SA', 'AE', 'KW', 'QA', 'BH', 'OM'],
+            'default_weight_kg' => 0.5,
+            'default_box_length_cm' => 30,
+            'default_box_width_cm' => 20,
+            'default_box_height_cm' => 15,
+            'international_shipping' => true,
+            'shipping_policy_text' => 'يتم التوصيل خلال 3-7 أيام عمل حسب المنطقة',
+        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+class StoreSettings extends Settings
+{
+    public float $min_order_amount;
+    public ?float $max_order_amount;
+    public bool $guest_checkout;
+    public int $products_per_page;
+    public string $price_display;
+    public bool $enable_compare;
+    public bool $enable_wishlist;
+    public int $cart_expiry_hours;
+    public int $payment_timeout_minutes;
+    public string $out_of_stock_behavior;
+
+    // ═══ جديد — الإرجاع ═══
+    public int $return_window_days;             // مهلة إرجاع الطلب بالأيام
+    public bool $allow_change_of_mind_return;   // السماح بالإرجاع لأسباب شخصية
+    public float $change_of_mind_fee;           // رسوم الإرجاع (تغيير رأي)
+    public int $refund_processing_days;         // مدة معالجة الاسترداد
+
+    public static function group(): string
+    {
+        return 'store';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'min_order_amount'              => 0,
+            'max_order_amount'              => null,
+            'guest_checkout'                => true,
+            'products_per_page'             => 24,
+            'price_display'                 => 'including_tax',
+            'enable_compare'                => true,
+            'enable_wishlist'               => true,
+            'cart_expiry_hours'             => 24,
+            'payment_timeout_minutes'       => 30,
+            'out_of_stock_behavior'         => 'hide',
+
+            // الإرجاع
+            'return_window_days'            => 15,
+            'allow_change_of_mind_return'   => true,
+            'change_of_mind_fee'            => 10.00,
+            'refund_processing_days'        => 7,
+        ];
+    }
+}
+<?php
+
+namespace App\Settings;
+
+use Spatie\LaravelSettings\Settings;
+
+class TaxSettings extends Settings
+{
+    public bool $tax_enabled;
+    public string $tax_name;
+    public float $tax_rate;
+    public ?string $tax_number;
+    public bool $prices_include_tax;
+    public bool $tax_exempt_charities;
+
+    public static function group(): string
+    {
+        return 'tax';
+    }
+
+    public static function defaults(): array
+    {
+        return [
+            'tax_enabled' => true,
+            'tax_name' => 'ضريبة القيمة المضافة',
+            'tax_rate' => 15.00,
+            'tax_number' => '300000000000003',
+            'prices_include_tax' => true,
+            'tax_exempt_charities' => false,
+        ];
+    }
+}

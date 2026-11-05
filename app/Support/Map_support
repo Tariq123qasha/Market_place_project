@@ -1,0 +1,251 @@
+<?php
+
+namespace App\Support\Maps\DTO;
+
+use InvalidArgumentException;
+
+final readonly class Coordinate
+{
+    public function __construct(
+        public float $latitude,
+        public float $longitude,
+    ) {
+        if ($latitude < -90 || $latitude > 90) {
+            throw new InvalidArgumentException("Latitude must be between -90 and 90, got {$latitude}");
+        }
+        if ($longitude < -180 || $longitude > 180) {
+            throw new InvalidArgumentException("Longitude must be between -180 and 180, got {$longitude}");
+        }
+    }
+
+    public static function fromArray(array $data): self
+    {
+        return new self(
+            (float) ($data['lat'] ?? $data['latitude'] ?? 0),
+            (float) ($data['lng'] ?? $data['longitude'] ?? 0),
+        );
+    }
+
+    public static function fromModel($model): ?self
+    {
+        $lat = $model->latitude ?? $model->lat ?? null;
+        $lng = $model->longitude ?? $model->lng ?? null;
+
+        if ($lat === null || $lng === null) {
+            return null;
+        }
+
+        return new self((float) $lat, (float) $lng);
+    }
+
+    public function toArray(): array
+    {
+        return [
+            'lat' => $this->latitude,
+            'lng' => $this->longitude,
+        ];
+    }
+
+    public function toString(): string
+    {
+        return "{$this->latitude},{$this->longitude}";
+    }
+
+    public function isValid(): bool
+    {
+        return $this->latitude !== 0.0 && $this->longitude !== 0.0;
+    }
+
+    public function equals(self $other, float $tolerance = 0.0001): bool
+    {
+        return abs($this->latitude - $other->latitude) < $tolerance
+            && abs($this->longitude - $other->longitude) < $tolerance;
+    }
+    <?php
+
+namespace App\Support\Maps\DTO;
+
+final readonly class DistanceResult
+{
+    public function __construct(
+        public float $distanceKm,
+        public int $durationMinutes,
+        public string $provider,
+        public ?float $distanceMeters = null,
+        public ?int $durationSeconds = null,
+        public bool $fromCache = false,
+        public ?string $trafficLevel = null,
+    ) {}
+
+    public function distanceMeters(): float
+    {
+        return $this->distanceMeters ?? ($this->distanceKm * 1000);
+    }
+
+    public function durationSeconds(): int
+    {
+        return $this->durationSeconds ?? ($this->durationMinutes * 60);
+    }
+
+    public function isWithinRadius(float $radiusKm): bool
+    {
+        return $this->distanceKm <= $radiusKm;
+    }
+
+    /**
+     * مقياس 0-1 للاستخدام في Suitability Score
+     */
+    public function normalize(float $maxDistanceKm): float
+    {
+        if ($maxDistanceKm <= 0) return 0;
+        $normalized = 1 - ($this->distanceKm / $maxDistanceKm);
+        return max(0, min(1, $normalized));
+    }
+
+    public function toArray(): array
+    {
+        return [
+            'distance_km' => round($this->distanceKm, 3),
+            'distance_m' => round($this->distanceMeters(), 0),
+            'duration_minutes' => $this->durationMinutes,
+            'duration_seconds' => $this->durationSeconds(),
+            'provider' => $this->provider,
+            'from_cache' => $this->fromCache,
+            'traffic_level' => $this->trafficLevel,
+        ];
+    }
+}
+}
+<?php
+
+namespace App\Support\Maps\DTO;
+
+final readonly class GeocodingResult
+{
+    public function __construct(
+        public Coordinate $coordinate,
+        public string $formattedAddress,
+        public string $provider,
+        public ?array $components = null,
+        public ?string $placeId = null,
+        public bool $fromCache = false,
+    ) {}
+
+    public function city(): ?string
+    {
+        return $this->components['city']
+            ?? $this->components['locality']
+            ?? $this->components['administrative_area_level_2']
+            ?? null;
+    }
+
+    public function district(): ?string
+    {
+        return $this->components['district']
+            ?? $this->components['sublocality']
+            ?? $this->components['neighborhood']
+            ?? null;
+    }
+
+    public function country(): ?string
+    {
+        return $this->components['country'] ?? null;
+    }
+
+    public function postalCode(): ?string
+    {
+        return $this->components['postal_code'] ?? null;
+    }
+
+    public function street(): ?string
+    {
+        return $this->components['street']
+            ?? $this->components['route']
+            ?? $this->components['street_address']
+            ?? null;
+    }
+
+    public function toArray(): array
+    {
+        return [
+            'latitude' => $this->coordinate->latitude,
+            'longitude' => $this->coordinate->longitude,
+            'formatted_address' => $this->formattedAddress,
+            'city' => $this->city(),
+            'district' => $this->district(),
+            'country' => $this->country(),
+            'postal_code' => $this->postalCode(),
+            'street' => $this->street(),
+            'provider' => $this->provider,
+            'place_id' => $this->placeId,
+        ];
+    }
+}
+<?php
+
+namespace App\Support\Maps\DTO;
+
+final readonly class RouteResult
+{
+    /**
+     * @param  RouteStep[] $steps
+     */
+    public function __construct(
+        public float $distanceKm,
+        public int $durationMinutes,
+        public string $polyline,
+        public string $provider,
+        public array $steps = [],
+        public ?Coordinate $origin = null,
+        public ?Coordinate $destination = null,
+        public ?array $bounds = null,
+    ) {}
+
+    public function distanceMeters(): float
+    {
+        return $this->distanceKm * 1000;
+    }
+
+    public function durationSeconds(): int
+    {
+        return $this->durationMinutes * 60;
+    }
+
+    public function toArray(): array
+    {
+        return [
+            'distance_km' => round($this->distanceKm, 3),
+            'duration_minutes' => $this->durationMinutes,
+            'polyline' => $this->polyline,
+            'steps' => array_map(fn($s) => $s->toArray(), $this->steps),
+            'provider' => $this->provider,
+            'bounds' => $this->bounds,
+        ];
+    }
+}<?php
+
+namespace App\Support\Maps\DTO;
+
+final readonly class RouteStep
+{
+    public function __construct(
+        public string $instruction,
+        public float $distanceMeters,
+        public int $durationSeconds,
+        public ?Coordinate $startLocation = null,
+        public ?Coordinate $endLocation = null,
+        public ?string $maneuver = null,
+    ) {}
+
+    public function toArray(): array
+    {
+        return [
+            'instruction' => $this->instruction,
+            'distance_meters' => $this->distanceMeters,
+            'duration_seconds' => $this->durationSeconds,
+            'maneuver' => $this->maneuver,
+            'start_location' => $this->startLocation?->toArray(),
+            'end_location' => $this->endLocation?->toArray(),
+        ];
+    }
+}

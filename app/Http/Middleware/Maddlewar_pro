@@ -1,0 +1,134 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class CheckUserType
+{
+    /**
+     * Handle an incoming request.
+     *
+     * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
+     */
+    public function handle(Request $request, Closure $next, ...$types): Response
+    {
+        if (!auth()->check()) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => 'غير مصرح'], 401);
+            }
+            return redirect()->route('login');
+        }
+
+        if (!in_array(auth()->user()->user_type, $types)) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => 'غير مصرح لك بالوصول'], 403);
+            }
+            abort(403, 'غير مصرح لك بالوصول إلى هذه الصفحة');
+        }
+
+        return $next($request);
+    }
+}
+<?php
+
+namespace App\Http\Middleware;
+
+use App\Providers\RouteServiceProvider;
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Symfony\Component\HttpFoundation\Response;
+
+class RedirectIfAuthenticated
+{
+    /**
+     * توجيه المستخدم المسجل بالفعل
+     */
+    public function handle(Request $request, Closure $next, string ...$guards): Response
+    {
+        $guards = empty($guards) ? [null] : $guards;
+
+        foreach ($guards as $guard) {
+            if (Auth::guard($guard)->check()) {
+                $user = Auth::guard($guard)->user();
+                
+                return redirect($this->redirectTo($user));
+            }
+        }
+
+        return $next($request);
+    }
+
+    /**
+     * تحديد وجهة التوجيه حسب نوع المستخدم
+     */
+    protected function redirectTo($user): string
+    {
+        return match($user->user_type) {
+            'super_admin', 'admin' => route('admin.dashboard'),
+            'branch' => route('branch.dashboard'),
+            'support' => route('support.dashboard'),
+            default => route('dashboard'),
+        };
+    }
+}
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\App;
+use Symfony\Component\HttpFoundation\Response;
+
+class SetLocale
+{
+    /**
+     * تعيين لغة التطبيق
+     */
+    public function handle(Request $request, Closure $next): Response
+    {
+        // التحقق من اللغة في الجلسة
+        if (session()->has('locale')) {
+            App::setLocale(session()->get('locale'));
+        }
+        // التحقق من لغة المستخدم المسجل
+        elseif (auth()->check() && auth()->user()->preferred_language) {
+            App::setLocale(auth()->user()->preferred_language);
+        }
+        // التحقق من رأس Accept-Language
+        elseif ($request->header('Accept-Language')) {
+            $locale = substr($request->header('Accept-Language'), 0, 2);
+            if (in_array($locale, ['ar', 'en'])) {
+                App::setLocale($locale);
+            }
+        }
+
+        return $next($request);
+    }
+}
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
+
+class VerifiedEmail
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        if (auth()->check() && !auth()->user()->isEmailVerified()) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => 'يرجى التحقق من بريدك الإلكتروني أولاً'], 403);
+            }
+            return redirect()->route('verification.notice');
+        }
+
+        return $next($request);
+    }
+}

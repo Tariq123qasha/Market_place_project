@@ -1,0 +1,28 @@
+<?php
+
+return [
+    'allow_registration' => env('BRANCH_ALLOW_REGISTRATION', true),
+    'require_admin_approval' => env('BRANCH_REQUIRE_APPROVAL', true),
+    'require_documents' => env('BRANCH_REQUIRE_DOCUMENTS', true),
+    'require_tax_number' => env('BRANCH_REQUIRE_TAX', false),
+    'require_commercial_registration' => env('BRANCH_REQUIRE_CR', true),
+    'auto_approve_products' => env('BRANCH_AUTO_APPROVE_PRODUCTS', false),
+    'require_product_review' => env('BRANCH_REQUIRE_PRODUCT_REVIEW', true),
+    'max_products_per_branch' => env('BRANCH_MAX_PRODUCTS', 500),
+    'max_images_per_product' => env('BRANCH_MAX_IMAGES', 10),
+    'max_variants_per_product' => env('BRANCH_MAX_VARIANTS', 50),
+    'default_commission_rate' => env('BRANCH_COMMISSION_RATE', 10.00),
+    'default_commission_type' => env('BRANCH_COMMISSION_TYPE', 'percentage'),
+    'require_subscription' => env('BRANCH_REQUIRE_SUBSCRIPTION', false),
+    'default_plan' => env('BRANCH_DEFAULT_PLAN', 'basic'),
+    'trial_days' => env('BRANCH_TRIAL_DAYS', 14),
+    'allow_vacation_mode' => env('BRANCH_ALLOW_VACATION', true),
+    'max_vacation_days_per_year' => env('BRANCH_MAX_VACATION_DAYS', 30),
+    'allow_orders_during_vacation' => env('BRANCH_ALLOW_ORDERS_VACATION', false),
+    'max_warehouses_per_branch' => env('BRANCH_MAX_WAREHOUSES', 5),
+    'max_zones_per_branch' => env('BRANCH_MAX_ZONES', 10),
+    'min_withdrawal_amount' => env('BRANCH_MIN_WITHDRAWAL', 100),
+    'holding_period_days' => env('BRANCH_HOLDING_PERIOD', 7),
+    'max_name_changes_per_year' => env('BRANCH_MAX_NAME_CHANGES', 2),
+    'name_change_cooldown_days' => env('BRANCH_NAME_CHANGE_COOLDOWN', 90),
+];

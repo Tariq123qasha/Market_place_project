@@ -1,0 +1,2776 @@
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Enums\Delivery\AgentStatus;
+use App\Enums\Delivery\AvailabilityState;
+use App\Enums\Delivery\TaskStatus;
+use App\Enums\Delivery\WorkloadState;
+use App\Exceptions\Delivery\AssignmentException;
+use Illuminate\Support\Facades\Cache;
+use App\Models\DeliveryAgent;
+use App\Models\DeliveryTask;
+use App\Models\DeliveryTaskLog;
+use App\Services\Maps\MapsManager;
+use App\Support\Maps\DTO\Coordinate;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * AssignmentEngine — محرك الإسناد الثلاثي.
+ *
+ * يدعم:
+ *  - الإسناد اليدوي (Admin)
+ *  - الإسناد التلقائي (System)
+ *  - الإسناد الذاتي (Agent)
+ */
+class AssignmentEngine
+{
+    public function __construct(
+        protected MapsManager $maps,
+    ) {}
+
+    // ═══════════════════════════════════════════════════════════════
+    // 1) الإسناد التلقائي
+    // ═══════════════════════════════════════════════════════════════
+
+    public function autoAssign(DeliveryTask $task): ?DeliveryAgent
+    {
+        $task = DeliveryTask::lockForUpdate()->find($task->id);
+        if (!$task || $task->status->isTerminal()) return null;
+// ═══════════════════════════════════════════════════════════════
+// ✅ 1. تحقق من تفعيل الإسناد التلقائي
+// ═══════════════════════════════════════════════════════════════
+$autoAssignEnabled = (bool) config('delivery.auto_assign_enabled', true);
+
+if (!$autoAssignEnabled) {
+    \Log::info('Auto-assign disabled — skipped', ['task_id' => $task->id]);
+    return null;
+}
+
+// ═══════════════════════════════════════════════════════════════
+// ✅ 2. تجنّب إعادة العرض إذا كان هناك عرض ساري (لمنع التكرار)
+// ═══════════════════════════════════════════════════════════════
+if ($task->status === TaskStatus::OFFERED_TO_AGENT
+    && $task->current_offer_expires_at
+    && $task->current_offer_expires_at->isFuture()
+) {
+    \Log::info('Auto-assign skipped — active offer exists', [
+        'task_id' => $task->id,
+        'agent_id' => $task->current_offered_agent_id,
+        'expires_at' => $task->current_offer_expires_at,
+    ]);
+    return null;
+}
+        if ($task->status === TaskStatus::OFFERED_TO_AGENT
+            && $task->current_offer_expires_at
+            && $task->current_offer_expires_at->isFuture()
+        ) {
+            // عرض قائم — لا نتدخل
+            return null;
+        }
+
+        // البحث عن مرشحين
+        $candidates = $this->findCandidatesForAuto($task);
+        if ($candidates->isEmpty()) {
+            Log::info('Auto-assign: لا يوجد مندوبون', ['task_id' => $task->id]);
+            return null;
+        }
+
+        $chosen = $candidates->first();
+        $this->offerTo($task, $chosen, 'auto');
+
+        return $chosen;
+    }
+
+   protected function findCandidatesForAuto(DeliveryTask $task): Collection
+{
+    $deliveryPoint = new Coordinate(
+        (float) $task->delivery_lat,
+        (float) $task->delivery_lng,
+    );
+
+    // ═══════════════════════════════════════════════════════════════
+    // 1. جلب المندوبين المؤهّلين أساسياً
+    // ═══════════════════════════════════════════════════════════════
+    $agents = DeliveryAgent::query()
+        ->where('status', AgentStatus::ACTIVE->value)
+        ->where('presence', AvailabilityState::ONLINE->value)
+        ->where('workload', WorkloadState::AVAILABLE->value)
+        ->where('in_shift', true)
+        ->whereColumn('current_load', '<', 'daily_limit')
+        ->with(['zones', 'user'])
+        ->get();
+
+    if ($agents->isEmpty()) {
+        \Log::info('Auto-assign: لا يوجد مندوبون متاحون', ['task_id' => $task->id]);
+        return collect();
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 2. ✅ فلترة صارمة: فقط من يغطي منطقة العميل
+    // ═══════════════════════════════════════════════════════════════
+    $inZone = $agents->filter(function (DeliveryAgent $agent) use ($task) {
+        return $this->agentCoversTask($agent, $task);
+    });
+
+    // ═══════════════════════════════════════════════════════════════
+    // 3. ✅ إذا لا يوجد مندوب يغطي — لا نُسند لأحد
+    //    (بدلاً من fallback خاطئ لكل المندوبين)
+    // ═══════════════════════════════════════════════════════════════
+    if ($inZone->isEmpty()) {
+        \Log::warning('Auto-assign: لا يوجد مندوب في التغطية', [
+            'task_id'   => $task->id,
+            'task_lat'  => $task->delivery_lat,
+            'task_lng'  => $task->delivery_lng,
+            'task_city' => data_get($task->delivery_address_snapshot, 'city'),
+            'agents_checked' => $agents->count(),
+        ]);
+
+        // ✅ إشعار الإدارة للمراجعة اليدوية
+        try {
+            $admins = \App\Models\User::whereIn('user_type', ['super_admin', 'admin'])->get();
+            foreach ($admins as $admin) {
+                $admin->notify(new \App\Notifications\Delivery\DeliveryTaskEscalatedNotification($task));
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('Escalation notification failed', ['error' => $e->getMessage()]);
+        }
+
+        return collect();
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 4. حساب Score وترتيب
+    // ═══════════════════════════════════════════════════════════════
+    $scored = $inZone->map(function (DeliveryAgent $agent) use ($task, $deliveryPoint) {
+        return [
+            'agent' => $agent,
+            'score' => $this->calculateScore($agent, $task, $deliveryPoint),
+        ];
+    });
+
+    return $scored->sortByDesc('score.total')
+        ->pluck('agent')
+        ->values();
+}
+
+    // ═══════════════════════════════════════════════════════════════
+    // 2) الإسناد اليدوي (Admin)
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * إرجاع أفضل N مندوبين (لعرضهم للمشرف).
+     */
+    public function suggestAgents(DeliveryTask $task, int $limit = 3): Collection
+    {
+        $deliveryPoint = new Coordinate($task->delivery_lat, $task->delivery_lng);
+
+        $agents = DeliveryAgent::query()
+            ->where('status', AgentStatus::ACTIVE->value)
+            ->with(['zones', 'user'])
+            ->get();
+
+        return $agents
+            ->map(fn($a) => [
+                'agent'   => $a,
+                'score'   => $this->calculateScore($a, $task, $deliveryPoint),
+                'reason'  => $this->generateReason($a, $task),
+            ])
+            ->sortByDesc('score.total')
+            ->take($limit)
+            ->values();
+    }
+
+    /**
+     * إسناد يدوي مباشر (يتخطى العرض).
+     */
+    public function manualAssign(DeliveryTask $task, DeliveryAgent $agent, int $adminId): DeliveryTask
+    {
+        return DB::transaction(function () use ($task, $agent, $adminId) {
+            $task = DeliveryTask::lockForUpdate()->findOrFail($task->id);
+
+            $task->update([
+                'agent_id'                   => $agent->id,
+                'assignment_method'          => 'manual',
+                'assigned_by'                => $adminId,
+                'assigned_at'                => now(),
+                'status'                     => TaskStatus::ASSIGNED->value,
+                'current_offered_agent_id'   => null,
+                'current_offer_expires_at'   => null,
+            ]);
+
+            $this->logAssignment($task, $agent, 'manual');
+
+            event(new \App\Events\Delivery\DeliveryTaskAssigned($task, $agent->id, 'manual'));
+
+            return $task->fresh();
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 3) الإسناد الذاتي (Agent)
+    // ═══════════════════════════════════════════════════════════════
+
+    public function selfAssign(DeliveryTask $task, DeliveryAgent $agent): DeliveryTask
+    {
+        $this->validateSelfAssign($task, $agent);
+
+        return DB::transaction(function () use ($task, $agent) {
+            $task = DeliveryTask::lockForUpdate()->findOrFail($task->id);
+
+            if ($task->agent_id !== null || $task->status === TaskStatus::ACCEPTED) {
+                throw AssignmentException::taskAlreadyOffered();
+            }
+
+            $task->update([
+                'agent_id'             => $agent->id,
+                'assignment_method'    => 'self',
+                'assigned_at'          => now(),
+                'accepted_at'          => now(),
+                'status'               => TaskStatus::ACCEPTED->value,
+                'current_offered_agent_id' => null,
+                'current_offer_expires_at' => null,
+            ]);
+
+            $agent->increment('current_load');
+
+            $this->logAssignment($task, $agent, 'self');
+
+            event(new \App\Events\Delivery\DeliveryTaskAssigned($task, $agent->id, 'self'));
+
+            return $task->fresh();
+        });
+    }
+
+    public function validateSelfAssign(DeliveryTask $task, DeliveryAgent $agent): void
+    {
+        if (!$agent->status->canReceiveTasks()) {
+            throw AssignmentException::agentBusy();
+        }
+
+        if ($agent->presence !== AvailabilityState::ONLINE) {
+            throw AssignmentException::agentOffline();
+        }
+
+        if (!$agent->in_shift) {
+            throw AssignmentException::agentNotInShift();
+        }
+
+        // الحد اليومي
+        $dailyLimit = config('delivery.max_self_assign_daily', 30);
+        $todaySelfAssigns = $agent->tasks()
+            ->where('assignment_method', 'self')
+            ->whereDate('created_at', today())
+            ->count();
+
+        if ($todaySelfAssigns >= $dailyLimit) {
+            throw AssignmentException::agentReachedDailyLimit();
+        }
+
+        // الحد المتزامن
+        $concurrentLimit = config('delivery.max_concurrent_tasks', 5);
+        if ($agent->current_load >= $concurrentLimit) {
+            throw AssignmentException::agentReachedConcurrentLimit();
+        }
+
+        // التغطية
+        if (!$this->agentCoversTask($agent, $task)) {
+            throw AssignmentException::agentOutsideZone();
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 4) عرض المهمة على مندوب
+    // ═══════════════════════════════════════════════════════════════
+
+   public function offerTo(DeliveryTask $task, DeliveryAgent $agent, string $method = 'auto'): void
+{
+    $ttl = (int) config('delivery.offer_timeout_seconds', 300);
+
+    // ═══════════════════════════════════════════════════════════════
+    // ✅ 1. حماية: إذا كان هناك عرض ساري لنفس المندوب — لا تكرر
+    // ═══════════════════════════════════════════════════════════════
+    if ($task->current_offered_agent_id === $agent->id
+        && $task->current_offer_expires_at
+        && $task->current_offer_expires_at->isFuture()
+    ) {
+        \Log::info('Offer skipped — same agent has active offer', [
+            'task_id' => $task->id,
+            'agent_id' => $agent->id,
+        ]);
+        return;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // ✅ 2. حماية: إذا كان هناك عرض ساري لمندوب آخر — لا تُزعج هذا
+    // ═══════════════════════════════════════════════════════════════
+    if ($task->current_offered_agent_id
+        && $task->current_offered_agent_id !== $agent->id
+        && $task->current_offer_expires_at
+        && $task->current_offer_expires_at->isFuture()
+    ) {
+        \Log::info('Offer skipped — other agent has active offer', [
+            'task_id' => $task->id,
+            'current_agent' => $task->current_offered_agent_id,
+            'new_agent' => $agent->id,
+        ]);
+        return;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // ✅ 3. حماية: لا ترسل إشعاراً لنفس المهمة أكثر من مرة كل 5 دقائق
+    // ═══════════════════════════════════════════════════════════════
+    $cacheKey = "offer_notified:task:{$task->id}:agent:{$agent->id}";
+
+    if (Cache::has($cacheKey)) {
+        \Log::info('Offer notification skipped — recently notified', [
+            'task_id' => $task->id,
+            'agent_id' => $agent->id,
+        ]);
+        // لكن حدّث الحالة
+        $task->update([
+            'status'                    => TaskStatus::OFFERED_TO_AGENT->value,
+            'current_offered_agent_id'  => $agent->id,
+            'current_offer_expires_at'  => now()->addSeconds($ttl),
+            'offered_at'                => now(),
+        ]);
+        return;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 4. تحديث المهمة
+    // ═══════════════════════════════════════════════════════════════
+    $task->update([
+        'status'                    => TaskStatus::OFFERED_TO_AGENT->value,
+        'current_offered_agent_id'  => $agent->id,
+        'current_offer_expires_at'  => now()->addSeconds($ttl),
+        'offered_at'                => now(),
+    ]);
+
+    DeliveryTaskLog::create([
+        'task_id'      => $task->id,
+        'new_status'   => TaskStatus::OFFERED_TO_AGENT->value,
+        'changer_type' => 'system',
+        'comment'      => "عرض للمندوب #{$agent->id}",
+        'metadata'     => ['method' => $method, 'agent_id' => $agent->id],
+        'created_at'   => now(),
+    ]);
+
+    // ═══════════════════════════════════════════════════════════════
+    // 5. إشعار (مرة واحدة فقط)
+    // ═══════════════════════════════════════════════════════════════
+    try {
+        $agent->user?->notify(new \App\Notifications\Delivery\DeliveryTaskOfferedNotification($task));
+
+        // ✅ احفظ في cache لمنع التكرار لمدة 5 دقائق
+        Cache::put($cacheKey, true, now()->addMinutes(5));
+
+        \Log::info('Offer notification sent', [
+            'task_id' => $task->id,
+            'agent_id' => $agent->id,
+        ]);
+    } catch (\Throwable $e) {
+        Log::warning('Offer notification failed', ['error' => $e->getMessage()]);
+    }
+}
+
+    // ═══════════════════════════════════════════════════════════════
+    // 5) Suitability Score
+    // ═══════════════════════════════════════════════════════════════
+
+    public function calculateScore(DeliveryAgent $agent, DeliveryTask $task, Coordinate $deliveryPoint): array
+    {
+        $breakdown = [
+            'zone_match'    => $this->agentCoversTask($agent, $task) ? 40 : 0,
+            'availability'  => $agent->is_available_for_task ? 25 : 0,
+            'load_balance'  => $this->loadBalanceScore($agent) * 15,
+            'distance'      => $this->distanceScore($agent, $deliveryPoint) * 10,
+            'rating'        => (($agent->rating_avg ?? 0) / 5) * 10,
+        ];
+
+        $total = array_sum($breakdown);
+
+        return [
+            'total'     => round($total, 2),
+            'breakdown' => $breakdown,
+        ];
+    }
+
+    protected function loadBalanceScore(DeliveryAgent $agent): float
+    {
+        $limit = $agent->daily_limit ?? config('delivery.max_daily_tasks', 50);
+        if ($limit <= 0) return 1.0;
+        return max(0, 1 - ($agent->current_load / $limit));
+    }
+
+    protected function distanceScore(DeliveryAgent $agent, Coordinate $deliveryPoint): float
+    {
+        if (!$agent->last_lat || !$agent->last_lng) return 0.5;
+
+        $agentPoint = new Coordinate((float) $agent->last_lat, (float) $agent->last_lng);
+        $distance = $this->maps->distance($agentPoint, $deliveryPoint);
+
+        $maxRadius = config('delivery.max_assignment_radius_km', 20);
+
+        return $distance->normalize($maxRadius);
+    }
+
+   public function agentCoversTask(DeliveryAgent $agent, DeliveryTask $task): bool
+{
+    // ═══════════════════════════════════════════════════════════════
+    // جلب بيانات المهمة
+    // ═══════════════════════════════════════════════════════════════
+    $taskLat    = (float) $task->delivery_lat;
+    $taskLng    = (float) $task->delivery_lng;
+    $taskCity   = data_get($task->delivery_address_snapshot, 'city');
+    $taskDistrict = data_get($task->delivery_address_snapshot, 'district');
+
+    // ═══════════════════════════════════════════════════════════════
+    // إذا لا توجد إحداثيات — جرّب مطابقة المدينة/الحي
+    // ═══════════════════════════════════════════════════════════════
+    if (!$taskLat || !$taskLng) {
+        return $this->agentCoversByLocationText($agent, $taskCity, $taskDistrict);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 1. الفلترة الأساسية: zones
+    // ═══════════════════════════════════════════════════════════════
+    $activeZones = $agent->zones()->where('is_active', true)->get();
+
+    if ($activeZones->isEmpty()) {
+        // ✅ لا zones — جرّب مطابقة نصية
+        return $this->agentCoversByLocationText($agent, $taskCity, $taskDistrict);
+    }
+
+    foreach ($activeZones as $zone) {
+        if ($zone->coversLocation($taskLat, $taskLng, $taskCity)) {
+            return true;
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 2. Fallback: مطابقة نصية (مدينة/حي)
+    // ═══════════════════════════════════════════════════════════════
+    return $this->agentCoversByLocationText($agent, $taskCity, $taskDistrict);
+}
+
+/**
+ * ✅ مطابقة نصية: مدينة/حي المندوب vs العميل.
+ */
+protected function agentCoversByLocationText(DeliveryAgent $agent, ?string $city, ?string $district): bool
+{
+    if (!$city && !$district) return false;
+
+    // من عنوان المندوب
+    $agentCity     = $agent->address?->city;
+    $agentDistrict = $agent->address?->district;
+
+    // مطابقة المدينة
+    if ($city && $agentCity) {
+        $normalized = fn($s) => trim(mb_strtolower($s, 'UTF-8'));
+
+        if ($normalized($city) === $normalized($agentCity)) {
+            return true;
+        }
+
+        // مطابقة جزئية (مثال: "الرياض" vs "الرياض - العليا")
+        if (str_contains($normalized($agentCity), $normalized($city))
+            || str_contains($normalized($city), $normalized($agentCity))) {
+            return true;
+        }
+    }
+
+    // مطابقة الحي (دقة أعلى)
+    if ($district && $agentDistrict) {
+        $normalized = fn($s) => trim(mb_strtolower($s, 'UTF-8'));
+
+        if ($normalized($district) === $normalized($agentDistrict)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+    protected function generateReason(DeliveryAgent $agent, DeliveryTask $task): string
+    {
+        $parts = [];
+        if ($this->agentCoversTask($agent, $task)) $parts[] = 'داخل التغطية';
+        if ($agent->is_available_for_task) $parts[] = 'متاح';
+        if ($agent->rating_avg >= 4.5) $parts[] = 'تقييم عالٍ';
+        if ($agent->current_load === 0) $parts[] = 'بدون مهام نشطة';
+
+        return implode(' · ', $parts) ?: 'خيار مقترح';
+    }
+
+    protected function logAssignment(DeliveryTask $task, DeliveryAgent $agent, string $method): void
+    {
+        DeliveryTaskLog::create([
+            'task_id'      => $task->id,
+            'new_status'   => $task->status->value,
+            'changer_type' => $method === 'manual' ? 'admin' : 'system',
+            'comment'      => "إسناد ({$method}) للمندوب #{$agent->id}",
+            'metadata'     => ['method' => $method, 'agent_id' => $agent->id],
+        ]);
+    }
+}
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Enums\UserType;
+use App\Models\DeliveryAgent;
+use App\Models\DeliveryAgentZone;
+use App\Models\ShippingZone;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+
+class DeliveryAgentService
+{
+    // ═══════════════════════════════════════════════════════════════
+    // CREATE
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * إنشاء مندوب جديد مع كل علاقاته.
+     */
+    public function create(array $data): DeliveryAgent
+    {
+        return DB::transaction(function () use ($data) {
+            // 1. جلب المستخدم
+            $user = User::findOrFail($data['user_id']);
+
+            if ($user->deliveryAgent()->exists()) {
+                throw new \DomainException('هذا المستخدم مرتبط بمندوب آخر');
+            }
+
+            // 2. رفع الملفات أولاً
+            $data = $this->handleFileUploads($data);
+
+            // 3. تغيير user_type
+            $user->update(['user_type' => UserType::DELIVERY_AGENT->value]);
+
+            // 4. إنشاء المندوب
+            $agent = DeliveryAgent::create([
+                'user_id'              => $user->id,
+                'branch_id'            => $data['branch_id'],
+                'employee_number'      => $data['employee_number'],
+                'full_name'            => $data['full_name'],
+                'short_name'           => $data['short_name'] ?? null,
+                'agent_type'           => $data['agent_type'],
+                'role_level'           => $data['role_level'] ?? 'standard',
+                'primary_warehouse_id' => $data['primary_warehouse_id'] ?? null,
+                'status'               => 'active',
+
+                'phone'                => $data['phone'],
+                'phone_alternate'      => $data['phone_alternate'] ?? null,
+                'whatsapp'             => $data['whatsapp'] ?? null,
+                'email'                => $data['email'] ?? null,
+                'avatar_url'           => $data['avatar_url'] ?? null,
+
+                'gender'               => $data['gender'] ?? null,
+                'birth_date'           => $data['birth_date'] ?? null,
+                'nationality'          => $data['nationality'] ?? null,
+
+                'national_id'          => $data['national_id'],
+                'national_id_front'    => $data['national_id_front'] ?? null,
+                'national_id_back'     => $data['national_id_back'] ?? null,
+                'national_id_expiry'   => $data['national_id_expiry'] ?? null,
+                'kyc_status'           => 'pending',
+                'security_check_status'=> 'pending',
+
+                'driver_license_number' => $data['driver_license_number'] ?? null,
+                'driver_license_image'  => $data['driver_license_image'] ?? null,
+                'driver_license_expiry' => $data['driver_license_expiry'] ?? null,
+
+                'vehicle'              => $data['vehicle'] ?? null,
+                'address_id'           => $data['address_id'] ?? null,
+                'home_latitude'        => $data['home_latitude'] ?? null,
+                'home_longitude'       => $data['home_longitude'] ?? null,
+                'emergency_contact'    => $data['emergency_contact'] ?? null,
+
+                'contract_type'        => $data['contract_type'] ?? 'full_time',
+                'contract_start_at'    => $data['contract_start_at'] ?? now(),
+                'contract_end_at'      => $data['contract_end_at'] ?? null,
+                'salary_base'          => $data['salary_base'] ?? 0,
+                'commission_type'      => $data['commission_type'],
+                'commission_value'     => $data['commission_value'],
+
+                'bank_name'            => $data['bank_name'] ?? null,
+                'bank_iban'            => $data['bank_iban'] ?? null,
+                'bank_account_name'    => $data['bank_account_name'] ?? null,
+                'bank_swift'           => $data['bank_swift'] ?? null,
+
+                'presence'             => 'offline',
+                'workload'             => 'unavailable',
+                'hired_at'             => now(),
+            ]);
+
+            // 5. تعيين الدور (مع حماية)
+            $this->assignRoleSafely($user, 'delivery_agent');
+
+            // 6. ربط مناطق الشحن + المدن المخصصة
+            // ✅ الإصلاح الحرج — تمرير zone_cities
+            $this->syncShippingZones(
+                $agent,
+                $data['shipping_zone_ids'] ?? [],
+                $data['primary_zone_id']   ?? null,
+                $data['zone_cities']       ?? [],   // ✅ مُضاف
+            );
+
+            return $agent->fresh([
+                'branch.store',
+                'shippingZones',
+                'user',
+                'primaryWarehouse',
+            ]);
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // UPDATE
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * تحديث بيانات مندوب.
+     */
+    public function update(DeliveryAgent $agent, array $data): DeliveryAgent
+    {
+        return DB::transaction(function () use ($agent, $data) {
+            // 1. رفع الملفات (لو وُجدت)
+            $data = $this->handleFileUploads($data, $agent);
+
+            // 2. منع تحديث حقول ثابتة
+            unset($data['user_id'], $data['employee_number']);
+
+            // 3. فصل حقول المناطق (لا نُمرّرها لـ $agent->update)
+            $shippingZoneIds = $data['shipping_zone_ids'] ?? null;
+            $primaryZoneId   = $data['primary_zone_id']   ?? null;
+            $zoneCities      = $data['zone_cities']       ?? [];
+
+            unset(
+                $data['shipping_zone_ids'],
+                $data['primary_zone_id'],
+                $data['zone_cities'],
+            );
+
+            // 4. تحديث البيانات الأساسية
+            $agent->update($data);
+
+            // 5. مزامنة مناطق الشحن (فقط إذا تم تمريرها)
+            if ($shippingZoneIds !== null) {
+                $this->syncShippingZones(
+                    $agent->fresh(),           // نضمن branch_id محدَّث
+                    $shippingZoneIds,
+                    $primaryZoneId,
+                    $zoneCities,               // ✅ مُضاف
+                );
+            } elseif (!empty($zoneCities)) {
+                // حالة خاصة: تم تمرير مدن لكن بدون shipping_zone_ids
+                // → نستخدم مناطق المندوب الحالية
+                $currentZoneIds = $agent->shippingZones()->pluck('id')->toArray();
+
+                if (!empty($currentZoneIds)) {
+                    $this->syncShippingZones(
+                        $agent->fresh(),
+                        $currentZoneIds,
+                        $primaryZoneId,
+                        $zoneCities,
+                    );
+                }
+            }
+
+            return $agent->fresh([
+                'branch.store',
+                'shippingZones',
+                'user',
+                'primaryWarehouse',
+            ]);
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // DELETE
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * حذف (soft) مندوب.
+     */
+    public function delete(DeliveryAgent $agent): void
+    {
+        // 1. منع الحذف إذا له مهام نشطة
+        $activeTasks = $agent->tasks()
+            ->whereNotIn('status', [
+                'delivered',
+                'cancelled',
+                'returned_to_origin',
+            ])
+            ->count();
+
+        if ($activeTasks > 0) {
+            throw new \DomainException(
+                "لا يمكن الحذف — {$activeTasks} مهمة نشطة"
+            );
+        }
+
+        DB::transaction(function () use ($agent) {
+            // 2. فصل مناطق الشحن
+            $agent->shippingZones()->detach();
+
+            // 3. إعادة user_type إلى customer
+            $user = $agent->user;
+            if ($user) {
+                $user->update(['user_type' => UserType::CUSTOMER->value]);
+                $this->removeRoleSafely($user, 'delivery_agent');
+            }
+
+            // 4. Soft delete
+            $agent->delete();
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // SYNC ZONES (مع دعم المدن المخصصة)
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * مزامنة مناطق الشحن (sync كامل).
+     *
+     * 1. احذف القديمة (غير الموجودة في القائمة الجديدة)
+     * 2. أضف/حدّث الجديدة
+     * 3. حفظ المدن المخصصة داخل coverage
+     * 4. تأكد من وجود منطقة رئيسية واحدة
+     *
+     * @param  array  $zoneIds      [1, 2, 3]
+     * @param  int|null $primaryZoneId
+     * @param  array  $zoneCities   [1 => ['الرياض', 'الخرج'], 2 => ['جدة']]
+     */
+    public function syncShippingZones(
+        DeliveryAgent $agent,
+        array $zoneIds,
+        ?int $primaryZoneId = null,
+        array $zoneCities = []
+    ): void {
+        // ═══════════════════════════════════════════════════════════
+        // 1. تنظيف المدخلات
+        // ═══════════════════════════════════════════════════════════
+        $zoneIds = array_values(array_unique(array_filter(
+            array_map('intval', $zoneIds),
+            fn ($id) => $id > 0
+        )));
+
+        // ═══════════════════════════════════════════════════════════
+        // 2. حذف المناطق القديمة غير الموجودة
+        // ═══════════════════════════════════════════════════════════
+        $deleteQuery = DeliveryAgentZone::where('agent_id', $agent->id);
+
+        if (!empty($zoneIds)) {
+            $deleteQuery->whereNotIn('shipping_zone_id', $zoneIds);
+        }
+
+        $deleteQuery->delete();
+
+        // إذا لا توجد مناطق جديدة → انتهى
+        if (empty($zoneIds)) {
+            return;
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // 3. جلب كل المناطق مرة واحدة (N+1 → استعلام واحد)
+        // ═══════════════════════════════════════════════════════════
+        $zones = ShippingZone::whereIn('id', $zoneIds)->get()->keyBy('id');
+
+        // ═══════════════════════════════════════════════════════════
+        // 4. التحقق من أن المناطق تتبع الفرع
+        // ═══════════════════════════════════════════════════════════
+        $branchId = (int) $agent->branch_id;
+        $invalid = $zones->filter(
+            fn ($zone) => (int) $zone->branch_id !== $branchId
+        );
+
+        if ($invalid->isNotEmpty()) {
+            throw new \DomainException(
+                'بعض مناطق الشحن لا تتبع هذا الفرع: ' .
+                $invalid->pluck('id')->implode(', ')
+            );
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // 5. التحقق من primaryZoneId
+        // ═══════════════════════════════════════════════════════════
+        if ($primaryZoneId && !in_array((int) $primaryZoneId, $zoneIds, true)) {
+            $primaryZoneId = null;
+        }
+        if (!$primaryZoneId) {
+            $primaryZoneId = $zoneIds[0];
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // 6. تنظيف zoneCities — keys كـ int + مدن نظيفة
+        // ═══════════════════════════════════════════════════════════
+        $cleanZoneCities = [];
+        foreach ($zoneCities as $zoneId => $cities) {
+            $zoneIdInt = (int) $zoneId;
+
+            if (!is_array($cities)) {
+                continue;
+            }
+
+            $cleaned = array_values(array_unique(array_filter(
+                array_map(
+                    fn ($c) => is_string($c) ? trim($c) : null,
+                    $cities
+                ),
+                fn ($c) => $c !== null && $c !== ''
+            )));
+
+            if (!empty($cleaned)) {
+                $cleanZoneCities[$zoneIdInt] = $cleaned;
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // 7. Upsert المناطق مع المدن المختارة
+        // ═══════════════════════════════════════════════════════════
+        foreach ($zoneIds as $index => $zoneId) {
+            $zone = $zones->get($zoneId);
+
+            if (!$zone) {
+                continue;
+            }
+
+            // المدن المختارة لهذه المنطقة
+            $selectedCities = $cleanZoneCities[$zoneId] ?? [];
+
+            // بناء coverage
+            $coverage = !empty($selectedCities)
+                ? ['cities' => $selectedCities]
+                : [];
+
+            DeliveryAgentZone::updateOrCreate(
+                [
+                    'agent_id'         => $agent->id,
+                    'shipping_zone_id' => $zoneId,
+                ],
+                [
+                    'name'       => $zone->name,
+                    'zone_type'  => 'shipping_zone',
+                    'coverage'   => $coverage,
+                    'priority'   => $index + 1,
+                    'is_primary' => ((int) $primaryZoneId === (int) $zoneId),
+                    'is_active'  => true,
+                    'starts_at'  => now(),
+                ]
+            );
+        }
+
+        Log::info('Shipping zones synced', [
+            'agent_id'   => $agent->id,
+            'zone_count' => count($zoneIds),
+            'cities_map' => array_map('count', $cleanZoneCities),
+        ]);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // GET AVAILABLE ZONES
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * جلب مناطق الشحن المتاحة للفرع.
+     */
+    public function getAvailableShippingZones(int $branchId): Collection
+    {
+        return ShippingZone::where('branch_id', $branchId)
+            ->where('is_active', true)
+            ->orderBy('position')
+            ->get();
+    }
+
+    /**
+     * ✅ جلب المدن المختارة لكل منطقة لمندوب معيّن.
+     * يُستخدم في edit.blade.php
+     *
+     * @return array  [zone_id => ['الرياض', 'الخرج']]
+     */
+    public function getSelectedCitiesByZone(DeliveryAgent $agent): array
+    {
+        $result = [];
+
+        $agent->loadMissing('shippingZones');
+
+        foreach ($agent->shippingZones as $zone) {
+            $coverage = $zone->pivot->coverage ?? [];
+
+            if (is_string($coverage)) {
+                $coverage = json_decode($coverage, true) ?? [];
+            }
+
+            if (!is_array($coverage)) {
+                $coverage = [];
+            }
+
+            $result[$zone->id] = $coverage['cities'] ?? [];
+        }
+
+        return $result;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // FILE UPLOADS (محسَّنة)
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * رفع الملفات وحذف القديمة + تسجيل كامل.
+     */
+protected function handleFileUploads(array $data, ?DeliveryAgent $agent = null): array
+{
+    $fileFields = [
+        'avatar'               => 'avatar_url',
+        'national_id_front'    => 'national_id_front',
+        'national_id_back'     => 'national_id_back',
+        'driver_license_image' => 'driver_license_image',
+    ];
+
+    foreach ($fileFields as $input => $column) {
+        // لا يوجد ملف → تجاهل
+        if (!isset($data[$input]) || !($data[$input] instanceof UploadedFile)) {
+            unset($data[$input]);
+            continue;
+        }
+
+        $file = $data[$input];
+
+        // ═══════════════════════════════════════════════════════════
+        // 1. التحقق من صلاحية الملف
+        // ═══════════════════════════════════════════════════════════
+        if (!$file->isValid()) {
+            Log::error('Uploaded file is invalid', [
+                'input' => $input,
+                'error' => $file->getErrorMessage(),
+            ]);
+            throw new \DomainException("الملف ({$input}) غير صالح");
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // 2. ✅ استخرج كل البيانات BEFORE move()
+        //    (لأن move() يحذف الملف المؤقت)
+        // ═══════════════════════════════════════════════════════════
+        try {
+            $originalName = $file->getClientOriginalName();
+            $mimeType     = $file->getMimeType();
+            $size         = $file->getSize();
+            $extension    = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+        } catch (\Throwable $e) {
+            Log::error('Failed to read file metadata', [
+                'input' => $input,
+                'error' => $e->getMessage(),
+            ]);
+            throw new \DomainException("فشل قراءة الملف ({$input})");
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // 3. احذف الملف القديم
+        // ═══════════════════════════════════════════════════════════
+        if ($agent && $agent->{$column}) {
+            $oldPath = public_path($agent->{$column});
+            if (is_file($oldPath)) {
+                @unlink($oldPath);
+
+                Log::info('Old file deleted', [
+                    'agent_id' => $agent->id,
+                    'column'   => $column,
+                    'path'     => $agent->{$column},
+                ]);
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // 4. احفظ الجديد
+        // ═══════════════════════════════════════════════════════════
+        try {
+            // تأكد من وجود المجلد
+            $targetDir = public_path('agent_images');
+            if (!is_dir($targetDir)) {
+                @mkdir($targetDir, 0755, true);
+            }
+
+            // اسم ملف فريد
+            $filename = \Illuminate\Support\Str::uuid() . '.' . $extension;
+
+            // انقل الملف
+            $file->move($targetDir, $filename);
+
+            // المسار النسبي
+            $relativePath = 'agent_images/' . $filename;
+
+            // تحقق من الحفظ
+            if (!is_file(public_path($relativePath))) {
+                throw new \RuntimeException('الملف غير موجود بعد النقل');
+            }
+
+            $data[$column] = $relativePath;
+
+            // ✅ الآن استخدم القيم المحفوظة مُسبقاً (لا تستدعِ $file->getSize())
+            Log::info('File uploaded successfully', [
+                'input'         => $input,
+                'column'        => $column,
+                'path'          => $relativePath,
+                'original_name' => $originalName,
+                'size'          => $size,
+                'mime'          => $mimeType,
+            ]);
+
+        } catch (\Throwable $e) {
+            Log::error('File upload failed', [
+                'input'    => $input,
+                'error'    => $e->getMessage(),
+                'agent_id' => $agent?->id,
+            ]);
+
+            throw new \DomainException(
+                "فشل رفع الملف ({$input}): " . $e->getMessage()
+            );
+        }
+
+        // نظّف مفتاح الـ input الأصلي
+        if ($input !== $column) {
+            unset($data[$input]);
+        }
+    }
+
+    return $data;
+}
+
+    // ═══════════════════════════════════════════════════════════════
+    // ROLE HELPERS (Spatie Permission آمن)
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * إعطاء دور بأمان (يتجاهل الأخطاء إن لم يكن الدور موجوداً).
+     */
+    protected function assignRoleSafely(User $user, string $role): void
+    {
+        try {
+            if (!$user->hasRole($role)) {
+                $user->assignRole($role);
+
+                Log::info('Role assigned', [
+                    'user_id' => $user->id,
+                    'role'    => $role,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Failed to assign role', [
+                'user_id' => $user->id,
+                'role'    => $role,
+                'error'   => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * إزالة دور بأمان.
+     */
+    protected function removeRoleSafely(User $user, string $role): void
+    {
+        try {
+            if ($user->hasRole($role)) {
+                $user->removeRole($role);
+
+                Log::info('Role removed', [
+                    'user_id' => $user->id,
+                    'role'    => $role,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Failed to remove role', [
+                'user_id' => $user->id,
+                'role'    => $role,
+                'error'   => $e->getMessage(),
+            ]);
+        }
+    }
+}
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Enums\Delivery\CommissionType;
+use App\Models\DeliveryAgent;
+use App\Models\DeliveryCommission;
+use App\Models\DeliveryTask;
+use App\Models\Wallet;
+use App\Models\WalletTransaction;
+use App\Services\WalletService;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * DeliveryCommissionService — إدارة عمولات المندوبين.
+ */
+class DeliveryCommissionService
+{
+    public function __construct(
+        protected WalletService $wallets,
+    ) {}
+
+    /**
+     * حساب عمولة مهمة مُسلّمة.
+     */
+    public function calculate(DeliveryTask $task): array
+    {
+        $agent = $task->agent;
+
+        $base = match ($agent->commission_type->value ?? 'per_task') {
+            'per_task'    => (float) $agent->commission_value,
+            'percentage'  => (float) ($task->task_value * $agent->commission_value / 100),
+            'hybrid'      => (float) ($agent->commission_value + ($task->task_value * 0.02)),
+            default       => 0,
+        };
+
+        // مكافأة الإسناد الذاتي
+        $bonus = 0;
+        if ($task->assignment_method === 'self') {
+            $bonus = config('delivery.self_assign_bonus_per_task', 5);
+        }
+
+        // مكافأة عدم تأخر SLA
+        if (!$task->sla_breached && $task->delivered_at && $task->due_at && $task->delivered_at->lt($task->due_at)) {
+            $bonus += 3;
+        }
+
+        return [
+            'base'   => round($base, 2),
+            'bonus'  => round($bonus, 2),
+            'total'  => round($base + $bonus, 2),
+        ];
+    }
+
+    /**
+     * تسجيل العمولة (pending — تُحرر بعد فترة الاحتفاظ).
+     */
+    public function creditForTask(DeliveryTask $task): ?DeliveryCommission
+    {
+        if (!$task->agent_id) return null;
+
+        $existing = DeliveryCommission::where('task_id', $task->id)
+            ->where('type', CommissionType::PER_TASK->value)
+            ->first();
+
+        if ($existing) return $existing;
+
+        $calc = $this->calculate($task);
+
+        return DB::transaction(function () use ($task, $calc) {
+            $commission = DeliveryCommission::create([
+                'agent_id'         => $task->agent_id,
+                'task_id'          => $task->id,
+                'type'             => CommissionType::PER_TASK->value,
+                'amount'           => $calc['base'],
+                'description'      => "عمولة مهمة {$task->task_number}",
+                'calculation_meta' => $calc,
+                'status'           => 'approved',
+                'approved_at'      => now(),
+            ]);
+
+            if ($calc['bonus'] > 0) {
+                DeliveryCommission::create([
+                    'agent_id'         => $task->agent_id,
+                    'task_id'          => $task->id,
+                    'type'             => $task->assignment_method === 'self'
+                        ? CommissionType::SELF_ASSIGN_BONUS->value
+                        : CommissionType::PERFORMANCE_BONUS->value,
+                    'amount'           => $calc['bonus'],
+                    'description'      => 'مكافأة',
+                    'status'           => 'approved',
+                    'approved_at'      => now(),
+                ]);
+            }
+
+            // إيداع مؤقت في pending_balance
+            $wallet = $this->ensureWallet($task->agent);
+            $this->wallets->credit($wallet, $calc['total'], 'earning', [
+                'description'    => "أرباح مهمة {$task->task_number} (معلقة)",
+                'reference_type' => 'delivery_task',
+                'reference_id'   => $task->id,
+            ]);
+
+            return $commission;
+        });
+    }
+
+    /**
+     * تحرير العمولات المعلقة (بعد فترة الاحتفاظ).
+     */
+    public function releaseHeldCommissions(DeliveryAgent $agent): int
+    {
+        $holdingDays = config('delivery.holding_period_days', 7);
+        $cutoff = now()->subDays($holdingDays);
+
+        $released = 0;
+        $wallet = $this->ensureWallet($agent);
+
+        DeliveryCommission::where('agent_id', $agent->id)
+            ->where('status', 'approved')
+            ->where('created_at', '<=', $cutoff)
+            ->whereNull('released_at')
+            ->chunk(100, function ($commissions) use ($wallet, &$released) {
+                foreach ($commissions as $commission) {
+                    try {
+                        DB::transaction(function () use ($commission, $wallet) {
+                            $wallet->decrement('pending_balance', $commission->amount);
+                            $wallet->increment('available_balance', $commission->amount);
+                            $wallet->increment('total_earned', $commission->amount);
+
+                            $commission->update(['released_at' => now()]);
+
+                            WalletTransaction::create([
+                                'transaction_id' => 'WTX-' . date('Ymd') . '-' . strtoupper(\Illuminate\Support\Str::ulid()),
+                                'wallet_id'      => $wallet->id,
+                                'type'           => 'earning_release',
+                                'amount'         => $commission->amount,
+                                'balance_before' => $wallet->available_balance - $commission->amount,
+                                'balance_after'  => $wallet->available_balance,
+                                'status'         => 'completed',
+                                'reference_type' => 'delivery_commission',
+                                'reference_id'   => $commission->id,
+                                'description'    => 'تحرير عمولة',
+                            ]);
+                        });
+                        $released++;
+                    } catch (\Throwable $e) {
+                        Log::error('Commission release failed', [
+                            'commission_id' => $commission->id,
+                            'error'         => $e->getMessage(),
+                        ]);
+                    }
+                }
+            });
+
+        return $released;
+    }
+
+    /**
+     * تطبيق مكافأة.
+     */
+    public function applyBonus(DeliveryAgent $agent, CommissionType $type, float $amount, string $description): DeliveryCommission
+    {
+        return DB::transaction(function () use ($agent, $type, $amount, $description) {
+            $commission = DeliveryCommission::create([
+                'agent_id'    => $agent->id,
+                'type'        => $type->value,
+                'amount'      => $amount,
+                'description' => $description,
+                'status'      => 'approved',
+                'approved_at' => now(),
+            ]);
+
+            $wallet = $this->ensureWallet($agent);
+            $this->wallets->credit($wallet, $amount, 'bonus', [
+                'description'    => $description,
+                'reference_type' => 'delivery_commission',
+                'reference_id'   => $commission->id,
+            ]);
+
+            return $commission;
+        });
+    }
+
+    /**
+     * تطبيق خصم.
+     */
+    public function applyPenalty(DeliveryAgent $agent, CommissionType $type, float $amount, string $description): DeliveryCommission
+    {
+        return DB::transaction(function () use ($agent, $type, $amount, $description) {
+            $commission = DeliveryCommission::create([
+                'agent_id'    => $agent->id,
+                'type'        => $type->value,
+                'amount'      => -abs($amount),
+                'description' => $description,
+                'status'      => 'approved',
+                'approved_at' => now(),
+            ]);
+
+            $wallet = $this->ensureWallet($agent);
+            try {
+                $this->wallets->debit($wallet, abs($amount), 'penalty', [
+                    'description'    => $description,
+                    'reference_type' => 'delivery_commission',
+                    'reference_id'   => $commission->id,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Penalty debit failed (insufficient balance)', [
+                    'agent_id' => $agent->id,
+                    'amount'   => $amount,
+                ]);
+            }
+
+            return $commission;
+        });
+    }
+
+    protected function ensureWallet(DeliveryAgent $agent): Wallet
+    {
+        return $this->wallets->createWallet($agent->user);
+    }
+}
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Models\DeliveryAgent;
+use App\Models\DeliveryTask;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * DeliveryPerformanceService — الأداء والإحصاءات.
+ */
+class DeliveryPerformanceService
+{
+    public function updateDaily(DeliveryAgent $agent, ?string $date = null): array
+    {
+        $date = $date ?? today()->toDateString();
+
+        $tasks = DeliveryTask::where('agent_id', $agent->id)
+            ->whereDate('created_at', $date);
+
+        $stats = [
+            'date'              => $date,
+            'total_tasks'       => (clone $tasks)->count(),
+            'delivered'         => (clone $tasks)->where('status', 'delivered')->count(),
+            'failed'            => (clone $tasks)->where('status', 'failed')->count(),
+            'rto'               => (clone $tasks)->where('is_rto', true)->count(),
+            'self_assigned'     => (clone $tasks)->where('assignment_method', 'self')->count(),
+            'avg_minutes'       => (clone $tasks)->where('status', 'delivered')->avg('total_minutes') ?? 0,
+            'sla_breached'      => (clone $tasks)->where('sla_breached', true)->count(),
+            'commission_total'  => (clone $tasks)->sum(DB::raw('base_commission + bonus_commission')),
+        ];
+
+        $stats['success_rate'] = $stats['total_tasks'] > 0
+            ? round(($stats['delivered'] / $stats['total_tasks']) * 100, 2)
+            : 0;
+
+        // تحديث snapshot على المندوب
+        $snapshots = $agent->monthly_snapshots ?? [];
+        $monthKey = substr($date, 0, 7); // YYYY-MM
+        $snapshots[$monthKey] = array_merge(
+            $snapshots[$monthKey] ?? [],
+            ['last_daily' => $stats],
+        );
+        $agent->update(['monthly_snapshots' => $snapshots]);
+
+        Cache::forget("agent:{$agent->id}:performance");
+
+        return $stats;
+    }
+
+    public function calculateStats(DeliveryAgent $agent, string $from, string $to): array
+    {
+        $cacheKey = "agent:{$agent->id}:performance:{$from}:{$to}";
+
+        return Cache::remember($cacheKey, now()->addMinutes(30), function () use ($agent, $from, $to) {
+            $tasks = DeliveryTask::where('agent_id', $agent->id)
+                ->whereBetween('created_at', [$from, $to]);
+
+            $total = (clone $tasks)->count();
+            $delivered = (clone $tasks)->where('status', 'delivered')->count();
+
+            return [
+                'total'           => $total,
+                'delivered'       => $delivered,
+                'failed'          => (clone $tasks)->where('status', 'failed')->count(),
+                'rto'             => (clone $tasks)->where('is_rto', true)->count(),
+                'success_rate'    => $total > 0 ? round(($delivered / $total) * 100, 2) : 0,
+                'avg_minutes'     => (clone $tasks)->where('status', 'delivered')->avg('total_minutes') ?? 0,
+                'on_time_rate'    => $delivered > 0
+                    ? round(((clone $tasks)->where('status', 'delivered')->where('sla_breached', false)->count() / $delivered) * 100, 2)
+                    : 0,
+                'commission'      => (clone $tasks)->sum(DB::raw('base_commission + bonus_commission')),
+                'self_assigned'   => (clone $tasks)->where('assignment_method', 'self')->count(),
+            ];
+        });
+    }
+
+    public function getRanking(string $from, string $to, int $limit = 10): array
+    {
+        return Cache::remember("delivery:ranking:{$from}:{$to}", now()->addMinutes(15), function () use ($from, $to, $limit) {
+            return DeliveryAgent::query()
+                ->select('delivery_agents.*')
+                ->selectSub(function ($q) use ($from, $to) {
+                    $q->from('delivery_tasks')
+                        ->whereColumn('delivery_tasks.agent_id', 'delivery_agents.id')
+                        ->whereBetween('created_at', [$from, $to])
+                        ->where('status', 'delivered')
+                        ->selectRaw('count(*)');
+                }, 'delivered_count')
+                ->orderByDesc('delivered_count')
+                ->take($limit)
+                ->get()
+                ->map(fn($agent) => [
+                    'agent_id'        => $agent->id,
+                    'name'            => $agent->short_name ?: $agent->full_name,
+                    'rating'          => $agent->rating_avg,
+                    'delivered_count' => (int) $agent->delivered_count,
+                    'total_deliveries'=> $agent->total_deliveries,
+                ])
+                ->toArray();
+        });
+    }
+}
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Enums\Delivery\RtoReason;
+use App\Enums\Delivery\TaskStatus;
+use App\Events\Delivery\DeliveryTaskRtoInitiated;
+use App\Exceptions\Delivery\RtoException;
+use App\Models\DeliveryRto;
+use App\Models\DeliveryTask;
+use App\Models\Inventory;
+use App\Models\InventoryTransaction;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * DeliveryRtoService — Return to Origin.
+ */
+class DeliveryRtoService
+{
+    public function initiate(DeliveryTask $task, string $reasonCode, ?string $description = null): DeliveryRto
+    {
+        if ($task->rto()->exists()) {
+            throw RtoException::alreadyInitiated();
+        }
+
+        if ($task->status === TaskStatus::PENDING_ASSIGNMENT) {
+            throw RtoException::notDeliveredByAgent();
+        }
+
+        $reason = RtoReason::tryFrom($reasonCode) ?? RtoReason::OTHER;
+
+        return DB::transaction(function () use ($task, $reason, $description) {
+            $rto = DeliveryRto::create([
+                'task_id'            => $task->id,
+                'agent_id'           => $task->agent_id,
+                'rto_warehouse_id'   => $task->pickup_warehouse_id ?? $task->branch->primary_warehouse_id,
+                'reason'             => $reason->value,
+                'description'        => $description,
+                'items_snapshot'     => $task->items()->get()->toArray(),
+                'pieces_count'       => $task->pieces_count,
+                'total_value'        => $task->task_value,
+                'initiated_at'       => now(),
+                'status'             => 'pending',
+            ]);
+
+            $task->update([
+                'status' => TaskStatus::RETURNED_TO_ORIGIN->value,
+                'is_rto' => true,
+                'rto_at' => now(),
+            ]);
+
+            // تعويض المندوب (نصف العمولة)
+            $rtoCompensation = config('delivery.rto_compensation', 10);
+            if ($rtoCompensation > 0 && $task->agent) {
+                app(DeliveryCommissionService::class)->applyBonus(
+                    $task->agent,
+                    \App\Enums\Delivery\CommissionType::PER_TASK,
+                    $rtoCompensation,
+                    "تعويض RTO {$task->task_number}",
+                );
+            }
+
+            event(new DeliveryTaskRtoInitiated($task, $rto->id));
+
+            return $rto;
+        });
+    }
+
+    public function markArrived(DeliveryRto $rto): void
+    {
+        $rto->update([
+            'arrived_warehouse_at' => now(),
+            'status'               => 'in_transit',
+        ]);
+    }
+
+    public function receive(DeliveryRto $rto, User $receiver): void
+    {
+        $rto->update([
+            'received_by' => $receiver->id,
+            'received_at' => now(),
+            'status'      => 'received',
+        ]);
+    }
+
+    public function inspect(DeliveryRto $rto, string $result, array $photos = [], ?string $notes = null): void
+    {
+        $rto->update([
+            'inspection_result' => $result,
+            'inspection_photos' => $photos,
+            'inspection_notes'  => $notes,
+        ]);
+
+        // إعادة المخزون إذا سليم
+        if ($result === 'intact') {
+            $this->restockItems($rto);
+        }
+    }
+
+    public function close(DeliveryRto $rto): void
+    {
+        if ($rto->inspection_result === 'pending') {
+            throw RtoException::cannotCloseWithoutInspection();
+        }
+
+        $rto->update([
+            'status'      => 'closed',
+            'refund_issued' => true,
+            'refunded_at' => now(),
+        ]);
+    }
+
+    protected function restockItems(DeliveryRto $rto): void
+    {
+        $task = $rto->task;
+        if (!$task->subOrder) return;
+
+        foreach ($task->subOrder->items as $item) {
+            if (!$item->variant_id) continue;
+
+            $inventory = Inventory::where('variant_id', $item->variant_id)
+                ->whereHas('warehouse', fn($q) => $q->where('id', $rto->rto_warehouse_id))
+                ->first();
+
+            if (!$inventory) continue;
+
+            $before = $inventory->quantity;
+            $inventory->increment('quantity', $item->quantity);
+
+            InventoryTransaction::create([
+                'inventory_id'    => $inventory->id,
+                'type'            => 'return',
+                'quantity'        => $item->quantity,
+                'quantity_before' => $before,
+                'quantity_after'  => $inventory->quantity,
+                'reference_type'  => 'delivery_rto',
+                'reference_id'    => $rto->id,
+                'notes'           => "إرجاع RTO {$rto->rto_number}",
+            ]);
+        }
+    }
+}
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Enums\Delivery\TaskStatus;
+use App\Events\Delivery\DeliveryTaskCancelled;
+use App\Events\Delivery\DeliveryTaskCreated;
+use App\Events\Delivery\DeliveryTaskDelivered;
+use App\Events\Delivery\DeliveryTaskFailed;
+use App\Exceptions\Delivery\TaskException;
+use App\Models\DeliveryTask;
+use App\Models\DeliveryTaskLog;
+use App\Models\Order;
+use App\Models\Shipment;
+use App\Models\SubOrder;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * DeliveryTaskService — إدارة كامل دورة حياة المهمة.
+ *
+ * المسؤوليات:
+ *  - إنشاء المهمة (من شحنة أو طلب)
+ *  - State machine للحالات (17 حالة)
+ *  - تحديث SubOrder المقابل
+ *  - تسجيل كل تغيير في DeliveryTaskLog
+ *  - إطلاق الأحداث
+ */
+class DeliveryTaskService
+{
+    /**
+     * خريطة الانتقالات المسموحة (State Machine).
+     */
+    protected array $transitions = [
+        'pending_assignment'   => ['offered_to_agent', 'assigned', 'cancelled'],
+        'offered_to_agent'     => ['accepted', 'rejected', 'expired_offer', 'cancelled'],
+        'assigned'             => ['accepted', 'rejected', 'cancelled'],
+        'accepted'             => ['heading_to_warehouse', 'cancelled'],
+        'rejected'             => ['pending_assignment', 'cancelled'],
+        'expired_offer'        => ['pending_assignment', 'cancelled'],
+        'heading_to_warehouse' => ['at_warehouse', 'cancelled'],
+        'at_warehouse'         => ['picked_up', 'cancelled'],
+        'picked_up'            => ['heading_to_customer'],
+        'heading_to_customer'  => ['arrived_at_customer'],
+        'arrived_at_customer'  => ['delivery_attempted', 'delivered', 'failed', 'postponed'],
+        'delivery_attempted'   => ['delivered', 'failed', 'postponed'],
+        'delivered'            => [],
+        'failed'               => ['pending_assignment', 'returned_to_origin'],
+        'postponed'            => ['pending_assignment'],
+        'returned_to_origin'   => [],
+        'cancelled'            => [],
+    ];
+
+    public function __construct(
+        protected AssignmentEngine $assignmentEngine,
+    ) {}
+
+    // ═══════════════════════════════════════════════════════════════
+    // 1) إنشاء المهام
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+     * إنشاء مهمة من شحنة (الاستخدام الأساسي).
+     */
+public function createFromShipment(Shipment $shipment): DeliveryTask
+{
+    if ($shipment->delivery_task_id) {
+        return DeliveryTask::findOrFail($shipment->delivery_task_id);
+    }
+
+    return DB::transaction(function () use ($shipment) {
+        $shipment->loadMissing(['order', 'subOrder', 'branch']);
+
+        $snapshot = $shipment->shipping_address_snapshot ?? [];
+
+        // ═══════════════════════════════════════════════════════════
+        // ✅ حساب إحداثيات التسليم — 4 مستويات مع رفض الفشل
+        // ═══════════════════════════════════════════════════════════
+        $deliveryLat = null;
+        $deliveryLng = null;
+        $coordinateSource = null;
+
+        // 🔹 المستوى 1: من snapshot الطلب
+        if (!$deliveryLat || !$deliveryLng) {
+            $latFromSnapshot = data_get($snapshot, 'latitude');
+            $lngFromSnapshot = data_get($snapshot, 'longitude');
+
+            if ($latFromSnapshot && $lngFromSnapshot) {
+                $deliveryLat = (float) $latFromSnapshot;
+                $deliveryLng = (float) $lngFromSnapshot;
+                $coordinateSource = 'snapshot';
+            }
+        }
+
+        // 🔹 المستوى 2: من Address الأصلي في DB (الأدق حالياً)
+        if ((!$deliveryLat || !$deliveryLng) && $shipment->order?->shipping_address_id) {
+            $address = \App\Models\Address::find($shipment->order->shipping_address_id);
+
+            if ($address && $address->latitude && $address->longitude) {
+                $deliveryLat = (float) $address->latitude;
+                $deliveryLng = (float) $address->longitude;
+                $coordinateSource = 'address';
+
+                \Log::info('📍 Using coordinates from Address record', [
+                    'shipment_id' => $shipment->id,
+                    'address_id'  => $address->id,
+                    'lat'         => $deliveryLat,
+                    'lng'         => $deliveryLng,
+                ]);
+            }
+        }
+
+        // 🔹 المستوى 3: من snapshot الطلب الأصلي (order.shipping_address_snapshot)
+        if ((!$deliveryLat || !$deliveryLng) && $shipment->order?->shipping_address_snapshot) {
+            $orderSnapshot = $shipment->order->shipping_address_snapshot;
+
+            if (is_string($orderSnapshot)) {
+                $orderSnapshot = json_decode($orderSnapshot, true);
+            }
+
+            $lat = data_get($orderSnapshot, 'latitude');
+            $lng = data_get($orderSnapshot, 'longitude');
+
+            if ($lat && $lng) {
+                $deliveryLat = (float) $lat;
+                $deliveryLng = (float) $lng;
+                $coordinateSource = 'order_snapshot';
+            }
+        }
+
+        // 🔴 المستوى 4: الرفض — لا إحداثيات = لا مهمة
+        if (!$deliveryLat || !$deliveryLng) {
+            \Log::error('❌ لا يمكن إنشاء مهمة توصيل بدون إحداثيات', [
+                'shipment_id'       => $shipment->id,
+                'shipment_number'   => $shipment->shipment_number ?? null,
+                'order_id'          => $shipment->order_id,
+                'shipping_address_id' => $shipment->order?->shipping_address_id,
+                'has_snapshot'      => !empty($snapshot),
+                'has_address'       => $shipment->order?->shipping_address_id !== null,
+            ]);
+
+            throw new \DomainException(
+                'لا يمكن إنشاء مهمة التوصيل: عنوان العميل لا يحتوي على إحداثيات صحيحة. ' .
+                'يرجى تحديث العنوان أو التواصل مع العميل لتصحيح الموقع.'
+            );
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // ✅ تسجيل مصدر الإحداثيات للمراجعة
+        // ═══════════════════════════════════════════════════════════
+        \Log::info('✅ إحداثيات التسليم محددة', [
+            'shipment_id' => $shipment->id,
+            'source'      => $coordinateSource,
+            'lat'         => $deliveryLat,
+            'lng'         => $deliveryLng,
+        ]);
+
+        // ═══════════════════════════════════════════════════════════
+        // ✅ إنشاء المهمة
+        // ═══════════════════════════════════════════════════════════
+        $task = DeliveryTask::create([
+            'order_id'                  => $shipment->order_id,
+            'sub_order_id'              => $shipment->sub_order_id,
+            'shipment_id'               => $shipment->id,
+            'customer_id'               => $shipment->order?->customer_id,
+            'branch_id'                 => $shipment->branch_id,
+            'pickup_warehouse_id'       => $this->resolvePickupWarehouse($shipment),
+            'delivery_address_id'       => $shipment->order?->shipping_address_id,
+            'delivery_address_snapshot' => $snapshot,
+
+            // ✅ الإحداثيات الحقيقية
+            'delivery_lat'              => $deliveryLat,
+            'delivery_lng'              => $deliveryLng,
+
+            'pieces_count'              => $this->resolvePiecesCount($shipment),
+            'total_weight_kg'           => $shipment->total_weight_kg,
+            'task_value'                => $shipment->subOrder?->grand_total ?? 0,
+            'status'                    => 'pending_assignment',
+            'priority'                  => 'normal',
+            'task_type'                 => 'delivery',
+            'due_at'                    => now()->addHours(24),
+        ]);
+
+        // ربط الشحنة بالمهمة
+        $shipment->update(['delivery_task_id' => $task->id]);
+
+        if ($shipment->sub_order_id) {
+            $shipment->subOrder?->update(['delivery_task_id' => $task->id]);
+        }
+
+        // ═══════════════════════════════════════════════════════════
+        // ✅ الإسناد التلقائي (بدون Cache)
+        // ═══════════════════════════════════════════════════════════
+        $autoAssignEnabled = (bool) app(\App\Settings\DeliverySettings::class)
+            ->auto_assign_enabled;
+
+        if ($autoAssignEnabled) {
+            try {
+                $this->assignmentEngine->autoAssign($task);
+
+                \Log::info('✅ Auto-assign executed', [
+                    'task_id'     => $task->id,
+                    'task_number' => $task->task_number,
+                ]);
+            } catch (\Throwable $e) {
+                // ❌ لا نُفشل المهمة إذا فشل الإسناد — سيبقى pending
+                \Log::error('❌ Auto-assign FAILED (task remains pending)', [
+                    'task_id' => $task->id,
+                    'error'   => $e->getMessage(),
+                    'file'    => $e->getFile(),
+                    'line'    => $e->getLine(),
+                ]);
+            }
+        } else {
+            \Log::info('Auto-assign disabled — task created without assignment', [
+                'task_id'     => $task->id,
+                'task_number' => $task->task_number,
+            ]);
+        }
+
+        return $task;
+    });
+}
+/**
+ * ✅ حساب عدد القطع — مع 3 fallbacks.
+ *
+ * الأولوية:
+ *   1. shipment_items (الأكثر دقة بعد الشحن)
+ *   2. sub_order items (قبل إنشاء ShipmentItem)
+ *   3. package_count
+ *   4. القيمة الافتراضية 1
+ */
+protected function resolvePiecesCount(Shipment $shipment): int
+{
+    // ═══════════════════════════════════════════════════════════════
+    // 1. من ShipmentItem (الأكثر دقة)
+    // ═══════════════════════════════════════════════════════════════
+    try {
+        $fromItems = $shipment->items()->sum('quantity');
+
+        if ($fromItems > 0) {
+            return (int) $fromItems;
+        }
+    } catch (\Throwable $e) {
+        \Log::warning('Failed to sum shipment items', [
+            'shipment_id' => $shipment->id,
+            'error'       => $e->getMessage(),
+        ]);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 2. من SubOrder->items (قبل وجود ShipmentItem)
+    // ═══════════════════════════════════════════════════════════════
+    try {
+        if ($shipment->subOrder) {
+            $fromSubOrder = $shipment->subOrder->items()->sum('quantity');
+
+            if ($fromSubOrder > 0) {
+                return (int) $fromSubOrder;
+            }
+        }
+    } catch (\Throwable $e) {
+        \Log::warning('Failed to sum subOrder items', [
+            'shipment_id' => $shipment->id,
+            'error'       => $e->getMessage(),
+        ]);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 3. من package_count
+    // ═══════════════════════════════════════════════════════════════
+    if ($shipment->package_count && $shipment->package_count > 0) {
+        return (int) $shipment->package_count;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 4. Fallback
+    // ═══════════════════════════════════════════════════════════════
+    \Log::warning('Using fallback pieces_count = 1', [
+        'shipment_id' => $shipment->id,
+    ]);
+
+    return 1;
+}
+
+    /**
+     * إنشاء مهمة من طلب مباشرة (بدون شحنة).
+     */
+    public function createFromOrder(Order $order, int $branchId): DeliveryTask
+    {
+        return DB::transaction(function () use ($order, $branchId) {
+            $task = DeliveryTask::create([
+                'order_id'                  => $order->id,
+                'customer_id'               => $order->customer_id,
+                'branch_id'                 => $branchId,
+                'delivery_address_id'       => $order->shipping_address_id,
+                'delivery_address_snapshot' => $order->shipping_address_snapshot ?? [],
+                'delivery_lat'              => data_get($order->shipping_address_snapshot, 'latitude', 0),
+                'delivery_lng'              => data_get($order->shipping_address_snapshot, 'longitude', 0),
+                'status'                    => TaskStatus::PENDING_ASSIGNMENT->value,
+                'priority'                  => 'normal',
+                'task_type'                 => 'delivery',
+                'due_at'                    => now()->addHours(24),
+            ]);
+
+            $this->log($task, null, TaskStatus::PENDING_ASSIGNMENT->value, 'system', 'تم إنشاء المهمة من الطلب');
+            event(new DeliveryTaskCreated($task));
+
+            return $task;
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 2) تحديث الحالة (State Machine)
+    // ═══════════════════════════════════════════════════════════════
+
+   public function updateStatus(
+    DeliveryTask $task,
+    TaskStatus $newStatus,
+    ?User $actor = null,
+    ?string $comment = null,
+    array $metadata = [],
+): DeliveryTask {
+    return DB::transaction(function () use ($task, $newStatus, $actor, $comment, $metadata) {
+        $task = DeliveryTask::lockForUpdate()->findOrFail($task->id);
+        $oldStatus = $task->status;
+
+        if ($oldStatus === $newStatus) return $task;
+
+        $this->assertTransition($oldStatus, $newStatus);
+
+        $updates = ['status' => $newStatus->value];
+        $this->applyTimestamp($updates, $newStatus);
+        $task->update($updates);
+
+        // ═══════════════════════════════════════════════════════════════
+        // 1. ✅ DeliveryTaskLog (سجل المهمة)
+        // ═══════════════════════════════════════════════════════════════
+        $this->log(
+            $task,
+            $oldStatus->value,
+            $newStatus->value,
+            $this->resolveChangerType($actor),
+            $comment,
+            $actor?->id,
+            $metadata,
+        );
+
+        // ═══════════════════════════════════════════════════════════════
+        // 2. ✅ مزامنة المخزون
+        // ═══════════════════════════════════════════════════════════════
+        $this->syncInventoryOnStatusChange($task, $newStatus);
+
+        // ═══════════════════════════════════════════════════════════════
+        // 3. ✅ SubOrder + Order History (عبر OrderService)
+        // ═══════════════════════════════════════════════════════════════
+        $this->syncSubOrderAndOrderStatus($task);
+
+        // ═══════════════════════════════════════════════════════════════
+        // 4. ✅ إطلاق الحدث (يُشغل الإشعارات)
+        // ═══════════════════════════════════════════════════════════════
+        try {
+            event(new \App\Events\Delivery\DeliveryTaskStatusChanged(
+                $task->fresh(),
+                $oldStatus->value,
+                $newStatus->value,
+                $comment,
+            ));
+        } catch (\Throwable $e) {
+            \Log::warning('Status changed event failed', ['error' => $e->getMessage()]);
+        }
+
+        return $task->fresh();
+    });
+}
+
+    protected function assertTransition(TaskStatus $from, TaskStatus $to): void
+    {
+        $allowed = $this->transitions[$from->value] ?? [];
+
+        if (!in_array($to->value, $allowed, true)) {
+            throw TaskException::invalidTransition($from->value, $to->value);
+        }
+    }
+
+    protected function applyTimestamp(array &$updates, TaskStatus $status): void
+{
+    match ($status) {
+        TaskStatus::PICKED_UP           => $updates['picked_up_at'] = now(),
+        TaskStatus::ARRIVED_AT_CUSTOMER => $updates['customer_arrived_at'] = now(),
+        TaskStatus::DELIVERED           => $updates['delivered_at'] = now(),
+        TaskStatus::FAILED              => $updates['failed_at'] = now(),
+        TaskStatus::POSTPONED           => $updates['postponed_at'] = now(),
+        TaskStatus::RETURNED_TO_ORIGIN  => $updates['rto_at'] = now(),
+        TaskStatus::CANCELLED           => $updates['cancelled_at'] = now(),
+        default                         => null,
+    };
+}
+
+/**
+ * ✅ مزامنة المخزون حسب تغيير الحالة.
+ *
+ * المنطق:
+ *  - picked_up → deductStock (نهائي)
+ *  - cancelled → releaseStock (تحرير الحجز)
+ *  - failed → releaseStock (تحرير — سيبدأ RTO)
+ *  - returned_to_origin → restock (إرجاع)
+ */
+protected function syncInventoryOnStatusChange(DeliveryTask $task, TaskStatus $newStatus): void
+{
+    $inventoryService = app(\App\Services\InventoryService::class);
+
+    $warehouseId = $task->pickup_warehouse_id ?? $task->branch?->primary_warehouse_id;
+
+    if (!$warehouseId) {
+        \Log::warning('No warehouse for inventory sync', [
+            'task_id' => $task->id,
+        ]);
+        return;
+    }
+
+    $warehouse = \App\Models\Warehouse::find($warehouseId);
+
+    if (!$warehouse) {
+        \Log::warning('Warehouse not found', ['warehouse_id' => $warehouseId]);
+        return;
+    }
+
+    $items = $task->subOrder?->items ?? collect();
+
+    if ($items->isEmpty()) return;
+
+    foreach ($items as $item) {
+        $variant = $item->variant;
+        if (!$variant) continue;
+
+        try {
+            match ($newStatus) {
+                TaskStatus::PICKED_UP => $inventoryService->deductStock(
+                    $warehouse,
+                    $variant,
+                    $item->quantity,
+                    [
+                        'reference_type' => 'delivery_task',
+                        'reference_id'   => $task->id,
+                        'notes'          => "خصم نهائي — {$task->task_number}",
+                    ]
+                ),
+
+                TaskStatus::CANCELLED,
+                TaskStatus::FAILED => $inventoryService->releaseStock(
+                    $warehouse,
+                    $variant,
+                    $item->quantity,
+                    [
+                        'reference_type' => 'delivery_task',
+                        'reference_id'   => $task->id,
+                        'notes'          => "تحرير حجز — {$task->task_number}",
+                    ]
+                ),
+
+                TaskStatus::RETURNED_TO_ORIGIN => $inventoryService->addStock(
+                    $warehouse,
+                    $variant,
+                    $item->quantity,
+                    [
+                        'reference_type' => 'delivery_task',
+                        'reference_id'   => $task->id,
+                        'notes'          => "إرجاع مخزون — {$task->task_number}",
+                    ]
+                ),
+
+                default => null,
+            };
+        } catch (\Throwable $e) {
+            \Log::error('Inventory sync failed for item', [
+                'task_id' => $task->id,
+                'variant_id' => $variant->id,
+                'new_status' => $newStatus->value,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+}
+
+    // ═══════════════════════════════════════════════════════════════
+    // 3) عمليات المندوب
+    // ═══════════════════════════════════════════════════════════════
+
+    public function accept(DeliveryTask $task, int $agentId): DeliveryTask
+    {
+        if ($task->agent_id !== $agentId && $task->current_offered_agent_id !== $agentId) {
+            throw TaskException::notAssignedToAgent();
+        }
+
+        $task = $this->updateStatus(
+            $task,
+            TaskStatus::ACCEPTED,
+            actor: null,
+            comment: 'قبل المندوب المهمة',
+            metadata: ['agent_id' => $agentId],
+        );
+
+        $task->update([
+            'agent_id'    => $agentId,
+            'accepted_at' => now(),
+        ]);
+
+        event(new \App\Events\Delivery\DeliveryTaskAccepted($task));
+
+        return $task->fresh();
+    }
+
+    public function reject(DeliveryTask $task, int $agentId, string $reason): DeliveryTask
+    {
+        $task->update([
+            'rejected_at'                => now(),
+            'rejection_reason'           => $reason,
+            'rejection_count'            => $task->rejection_count + 1,
+            'current_offered_agent_id'   => null,
+            'current_offer_expires_at'   => null,
+        ]);
+
+        $task = $this->updateStatus(
+            $task,
+            TaskStatus::REJECTED,
+            actor: null,
+            comment: "رفض المندوب: {$reason}",
+            metadata: ['agent_id' => $agentId, 'reason' => $reason],
+        );
+
+        // إعادة الإسناد تلقائياً
+        $this->assignmentEngine->autoAssign($task->fresh());
+
+        return $task;
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 4) عمليات التسليم
+    // ═══════════════════════════════════════════════════════════════
+
+    public function markDelivered(DeliveryTask $task, ?array $proofData = null): DeliveryTask
+{
+    return DB::transaction(function () use ($task, $proofData) {
+        $task = $this->updateStatus(
+            $task,
+            TaskStatus::DELIVERED,
+            actor: auth()->user(),
+            comment: 'تم التسليم',
+            metadata: ['proof' => $proofData ? 'included' : null],
+        );
+
+        // SLA
+        if ($task->due_at && $task->delivered_at) {
+            $onTime = $task->delivered_at->lte($task->due_at);
+            $task->update([
+                'sla_breached'  => !$onTime,
+                'total_minutes' => $task->picked_up_at
+                    ? $task->picked_up_at->diffInMinutes($task->delivered_at)
+                    : null,
+            ]);
+        }
+
+        // ⚠️ DeliveryTaskStatusChanged يُطلَق من updateStatus()
+        //      وهو المسؤول الوحيد عن الإشعارات.
+        // لا حاجة لإشعار هنا.
+
+        return $task->fresh();
+    });
+}
+
+    public function markFailed(DeliveryTask $task, string $reason, ?string $notes = null): DeliveryTask
+    {
+        $task->increment('attempt_count');
+
+        $task = $this->updateStatus(
+            $task,
+            TaskStatus::FAILED,
+            actor: auth()->user(),
+            comment: "فشل التوصيل: {$reason}",
+            metadata: ['reason' => $reason, 'notes' => $notes],
+        );
+
+        event(new DeliveryTaskFailed($task, $reason));
+
+        // التحقق من الحد الأقصى للمحاولات
+        if ($task->attempt_count >= config('delivery.max_attempts', 3)) {
+            app(DeliveryRtoService::class)->initiate($task, 'max_attempts');
+        }
+
+        return $task->fresh();
+    }
+/**
+ * ✅ تحديد مستودع الاستلام — بثلاث طبقات.
+ */
+protected function resolvePickupWarehouse(Shipment $shipment): ?int
+{
+    $branch = $shipment->branch;
+
+    if (!$branch) return null;
+
+    // 1) العمود المُزامَن
+    if ($branch->primary_warehouse_id) {
+        return $branch->primary_warehouse_id;
+    }
+
+    // 2) استعلام مباشر
+    $warehouse = \App\Models\Warehouse::where('branch_id', $branch->id)
+        ->where('is_active', true)
+        ->orderByDesc('is_default')
+        ->orderBy('id')
+        ->first();
+
+    if ($warehouse) {
+        // self-healing
+        try {
+            $branch->update(['primary_warehouse_id' => $warehouse->id]);
+        } catch (\Throwable $e) {
+            \Log::warning('Failed to sync primary_warehouse_id', [
+                'branch_id' => $branch->id,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return $warehouse->id;
+    }
+
+    \Log::error('No warehouse for branch', [
+        'branch_id' => $branch->id,
+        'shipment_id' => $shipment->id,
+    ]);
+
+    return null;
+}
+    public function postpone(DeliveryTask $task, string $newDate, ?string $reason = null): DeliveryTask
+    {
+        $task = $this->updateStatus(
+            $task,
+            TaskStatus::POSTPONED,
+            actor: auth()->user(),
+            comment: "تأجيل إلى {$newDate}",
+            metadata: ['new_date' => $newDate, 'reason' => $reason],
+        );
+
+        $task->update([
+            'due_at'        => $newDate,
+            'agent_notes'   => $reason,
+        ]);
+
+        return $task->fresh();
+    }
+
+    public function cancel(DeliveryTask $task, string $reason, ?User $actor = null): DeliveryTask
+    {
+        if ($task->status === TaskStatus::DELIVERED) {
+            throw TaskException::cannotCancelDelivered();
+        }
+
+        return $this->updateStatus(
+            $task,
+            TaskStatus::CANCELLED,
+            actor: $actor ?? auth()->user(),
+            comment: "إلغاء: {$reason}",
+            metadata: ['reason' => $reason],
+        );
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 5) Helpers
+    // ═══════════════════════════════════════════════════════════════
+
+    /**
+ * ✅ مزامنة حالة SubOrder + Order الرئيسي عبر OrderService.
+ *
+ * نستخدم OrderService::updateSubOrderStatus مع skipInventory=true
+ * لأن المخزون يُدار مباشرة من DeliveryTaskService.
+ */
+protected function syncSubOrderAndOrderStatus(DeliveryTask $task): void
+{
+    if (!$task->sub_order_id) return;
+
+    $subOrder = \App\Models\SubOrder::find($task->sub_order_id);
+    if (!$subOrder) return;
+
+    $targetStatus = $task->status->subOrderStatus();
+    if (!$targetStatus) return;
+    if ($subOrder->status === $targetStatus) return;
+
+    try {
+        // ✅ OrderService يتولى OrderStatusHistory + Order الرئيسي
+        app(\App\Services\OrderService::class)->updateSubOrderStatus(
+            $subOrder,
+            $targetStatus,
+            "تحديث تلقائي من مهمة #{$task->task_number}",
+            true,   // skipInventory — المخزون يُدار من DeliveryTaskService
+        );
+    } catch (\Throwable $e) {
+        \Log::error('SubOrder sync failed', [
+            'task_id' => $task->id,
+            'error' => $e->getMessage(),
+        ]);
+    }
+}
+
+    protected function log(
+        DeliveryTask $task,
+        ?string $oldStatus,
+        string $newStatus,
+        string $changerType,
+        ?string $comment = null,
+        ?int $changerId = null,
+        array $metadata = [],
+    ): void {
+        DeliveryTaskLog::create([
+            'task_id'      => $task->id,
+            'old_status'   => $oldStatus,
+            'new_status'   => $newStatus,
+            'changer_type' => $changerType,
+            'changer_id'   => $changerId,
+            'comment'      => $comment,
+            'metadata'     => !empty($metadata) ? $metadata : null,
+            'ip_address'   => request()?->ip(),
+        ]);
+    }
+
+    protected function resolveChangerType(?User $actor): string
+    {
+        if (!$actor) return 'system';
+        if ($actor->isAdmin()) return 'admin';
+        if ($actor->isDeliveryAgent()) return 'agent';
+        return 'system';
+    }
+
+    protected function determinePriority(Shipment $shipment): string
+    {
+        // يمكن تحسينها لاحقاً بناءً على إعدادات
+        return 'normal';
+    }
+}
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Models\DeliveryAgentLocation;
+use App\Models\DeliveryTask;
+use App\Services\Maps\MapsManager;
+use App\Support\Maps\DTO\Coordinate;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * DeliveryTrackingService — التتبع المباشر.
+ */
+class DeliveryTrackingService
+{
+    public function __construct(
+        protected MapsManager $maps,
+    ) {}
+
+    /**
+     * تسجيل نقطة GPS.
+     */
+    public function record(DeliveryTask $task, float $lat, float $lng, array $meta = []): DeliveryAgentLocation
+    {
+        $location = DeliveryAgentLocation::create([
+            'agent_id'        => $task->agent_id,
+            'task_id'         => $task->id,
+            'lat'             => $lat,
+            'lng'             => $lng,
+            'accuracy_m'      => $meta['accuracy'] ?? null,
+            'speed_kmh'       => $meta['speed'] ?? null,
+            'heading'         => $meta['heading'] ?? null,
+            'battery_percent' => $meta['battery'] ?? null,
+            'source'          => $meta['source'] ?? 'gps',
+            'recorded_at'     => now(),
+        ]);
+
+        // تحديث cache الموقع الحالي
+        if ($task->agent) {
+            $task->agent->update([
+                'last_lat'     => $lat,
+                'last_lng'     => $lng,
+                'last_ping_at' => now(),
+            ]);
+
+            Cache::put(
+                "agent:{$task->agent_id}:location",
+                ['lat' => $lat, 'lng' => $lng, 'at' => now()->timestamp],
+                now()->addMinutes(5),
+            );
+        }
+
+        return $location;
+    }
+
+    /**
+     * الحصول على بيانات التتبع المباشر لمهمة.
+     */
+    /**
+ * الحصول على بيانات التتبع المباشر لمهمة
+ */
+public function getLiveData(DeliveryTask $task): array
+{
+    $agent = $task->agent;
+
+    // ═══════════════════════════════════════════════════════════
+    // معلومات المهمة الأساسية
+    // ═══════════════════════════════════════════════════════════
+    $taskInfo = [
+        'id'           => $task->id,
+        'number'       => $task->task_number,
+        'status'       => $task->status->value,
+        'status_label' => $task->status->label(),
+        'status_color' => $task->status->color(),
+        'status_icon'  => $task->status->icon(),
+        'is_terminal'  => $task->status->isTerminal(),
+        'updated_at'   => $task->updated_at?->toIso8601String(),
+    ];
+
+    // ═══════════════════════════════════════════════════════════
+    // 1. المهمة انتهت (delivered / cancelled / rto)
+    // ═══════════════════════════════════════════════════════════
+    if ($task->status->isTerminal()) {
+        return [
+            'available' => false,
+            'completed' => true,
+            'task'      => $taskInfo,
+            'message'   => $task->status->value === 'delivered'
+                ? '🎉 تم تسليم طلبك بنجاح. شكراً لك!'
+                : 'انتهت رحلة الطلب.',
+        ];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 2. لا يوجد مندوب بعد
+    // ═══════════════════════════════════════════════════════════
+    if (!$agent) {
+        return [
+            'available' => false,
+            'waiting'   => true,
+            'task'      => $taskInfo,
+            'message'   => 'جاري تعيين مندوب لطلبك...',
+        ];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 3. المندوب موجود لكن لم يُرسل موقعه بعد
+    // ═══════════════════════════════════════════════════════════
+    if (!$agent->last_lat || !$agent->last_lng) {
+        return [
+            'available'        => false,
+            'waiting_location' => true,
+            'task'             => $taskInfo,
+            'agent'            => $this->formatAgent($agent),
+            'message'          => 'جاري تحديد موقع المندوب...',
+        ];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 4. الحالة الطبيعية: مندوب بموقع معروف
+    // ═══════════════════════════════════════════════════════════
+    $agentPoint  = new Coordinate((float) $agent->last_lat, (float) $agent->last_lng);
+    $destination = new Coordinate((float) $task->delivery_lat, (float) $task->delivery_lng);
+
+    $distance = $this->maps->distance($agentPoint, $destination);
+
+    // جلب موقع المستودع
+    $origin = null;
+    if ($task->pickup_warehouse_id) {
+        $warehouse = \App\Models\Warehouse::find($task->pickup_warehouse_id);
+
+        if ($warehouse && $warehouse->latitude && $warehouse->longitude) {
+            $origin = [
+                'lat'  => (float) $warehouse->latitude,
+                'lng'  => (float) $warehouse->longitude,
+                'name' => $warehouse->name,
+            ];
+        }
+    }
+
+    // Snapshot العنوان
+    $snapshot = $task->delivery_address_snapshot ?? [];
+
+    return [
+        'available' => true,
+        'task'      => $taskInfo,
+
+        'agent' => $this->formatAgent($agent),
+
+        'location' => [
+            'lat'           => round($agentPoint->latitude, 7),
+            'lng'           => round($agentPoint->longitude, 7),
+            'updated_at'    => $agent->last_ping_at?->toIso8601String(),
+            'updated_human' => $agent->last_ping_at?->diffForHumans() ?? 'الآن',
+            'is_recent'     => $agent->last_ping_at && $agent->last_ping_at->diffInMinutes(now()) < 5,
+        ],
+
+        'origin' => $origin,
+
+        'destination' => [
+            'lat'      => round($destination->latitude, 7),
+            'lng'      => round($destination->longitude, 7),
+            'city'     => data_get($snapshot, 'city'),
+            'district' => data_get($snapshot, 'district'),
+            'street'   => data_get($snapshot, 'street'),
+        ],
+
+        'route' => [
+            'distance_km'     => round($distance->distanceKm, 2),
+            'distance_meters' => (int) $distance->getDistanceMeters(),
+            'eta_minutes'     => $distance->durationMinutes,
+            'eta_seconds'     => $distance->getDurationSeconds(),
+            'provider'        => $distance->provider,
+        ],
+    ];
+}
+
+/**
+ * تنسيق بيانات المندوب
+ */
+protected function formatAgent(DeliveryAgent $agent): array
+{
+    return [
+        'name'         => $agent->short_name ?: $agent->full_name,
+        'full_name'    => $agent->full_name,
+        'phone_display' => $this->maskPhone($agent->phone),
+        'phone_full'   => $agent->phone,
+        'whatsapp'     => $agent->whatsapp,
+        'rating'       => round((float) $agent->rating_avg, 1),
+        'rating_count' => (int) $agent->rating_count,
+        'avatar'       => $agent->avatar_url,
+        'vehicle'      => $agent->vehicle,
+    ];
+}
+
+    /**
+     * توليد رابط تتبع عام.
+     */
+    public function generateTrackingLink(DeliveryTask $task): string
+    {
+        if (!$task->tracking_token) {
+            $task->update([
+                'tracking_token'      => hash('sha256', $task->id . microtime() . config('app.key')),
+                'tracking_expires_at' => now()->addDays(7),
+            ]);
+        }
+
+        return route('delivery.track.public', ['token' => $task->tracking_token]);
+    }
+
+    /**
+     * جلب بيانات التتبع عبر token (عام — بدون auth).
+     */
+    public function getByToken(string $token): ?DeliveryTask
+    {
+        $task = DeliveryTask::where('tracking_token', $token)
+            ->where('tracking_expires_at', '>', now())
+            ->first();
+
+        if ($task) {
+            $task->increment('tracking_views');
+            $task->update(['tracking_last_viewed_at' => now()]);
+        }
+
+        return $task;
+    }
+
+    protected function maskPhone(string $phone): string
+    {
+        if (strlen($phone) < 7) return $phone;
+        return substr($phone, 0, 4) . '***' . substr($phone, -3);
+    }
+}
+<?php
+
+namespace App\Services\Delivery;
+
+use App\Models\DeliveryAgentLocation;
+use App\Models\DeliveryTask;
+use App\Services\Maps\MapsManager;
+use App\Support\Maps\DTO\Coordinate;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * DeliveryTrackingService — التتبع المباشر.
+ */
+class DeliveryTrackingService
+{
+    public function __construct(
+        protected MapsManager $maps,
+    ) {}
+
+    /**
+     * تسجيل نقطة GPS.
+     */
+    public function record(DeliveryTask $task, float $lat, float $lng, array $meta = []): DeliveryAgentLocation
+    {
+        $location = DeliveryAgentLocation::create([
+            'agent_id'        => $task->agent_id,
+            'task_id'         => $task->id,
+            'lat'             => $lat,
+            'lng'             => $lng,
+            'accuracy_m'      => $meta['accuracy'] ?? null,
+            'speed_kmh'       => $meta['speed'] ?? null,
+            'heading'         => $meta['heading'] ?? null,
+            'battery_percent' => $meta['battery'] ?? null,
+            'source'          => $meta['source'] ?? 'gps',
+            'recorded_at'     => now(),
+        ]);
+
+        // تحديث cache الموقع الحالي
+        if ($task->agent) {
+            $task->agent->update([
+                'last_lat'     => $lat,
+                'last_lng'     => $lng,
+                'last_ping_at' => now(),
+            ]);
+
+            Cache::put(
+                "agent:{$task->agent_id}:location",
+                ['lat' => $lat, 'lng' => $lng, 'at' => now()->timestamp],
+                now()->addMinutes(5),
+            );
+        }
+
+        return $location;
+    }
+
+    /**
+     * الحصول على بيانات التتبع المباشر لمهمة.
+     */
+    /**
+ * الحصول على بيانات التتبع المباشر لمهمة
+ */
+public function getLiveData(DeliveryTask $task): array
+{
+    $agent = $task->agent;
+
+    // ═══════════════════════════════════════════════════════════
+    // معلومات المهمة الأساسية
+    // ═══════════════════════════════════════════════════════════
+    $taskInfo = [
+        'id'           => $task->id,
+        'number'       => $task->task_number,
+        'status'       => $task->status->value,
+        'status_label' => $task->status->label(),
+        'status_color' => $task->status->color(),
+        'status_icon'  => $task->status->icon(),
+        'is_terminal'  => $task->status->isTerminal(),
+        'updated_at'   => $task->updated_at?->toIso8601String(),
+    ];
+
+    // ═══════════════════════════════════════════════════════════
+    // 1. المهمة انتهت (delivered / cancelled / rto)
+    // ═══════════════════════════════════════════════════════════
+    if ($task->status->isTerminal()) {
+        return [
+            'available' => false,
+            'completed' => true,
+            'task'      => $taskInfo,
+            'message'   => $task->status->value === 'delivered'
+                ? '🎉 تم تسليم طلبك بنجاح. شكراً لك!'
+                : 'انتهت رحلة الطلب.',
+        ];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 2. لا يوجد مندوب بعد
+    // ═══════════════════════════════════════════════════════════
+    if (!$agent) {
+        return [
+            'available' => false,
+            'waiting'   => true,
+            'task'      => $taskInfo,
+            'message'   => 'جاري تعيين مندوب لطلبك...',
+        ];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 3. المندوب موجود لكن لم يُرسل موقعه بعد
+    // ═══════════════════════════════════════════════════════════
+    if (!$agent->last_lat || !$agent->last_lng) {
+        return [
+            'available'        => false,
+            'waiting_location' => true,
+            'task'             => $taskInfo,
+            'agent'            => $this->formatAgent($agent),
+            'message'          => 'جاري تحديد موقع المندوب...',
+        ];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 4. الحالة الطبيعية: مندوب بموقع معروف
+    // ═══════════════════════════════════════════════════════════
+    $agentPoint  = new Coordinate((float) $agent->last_lat, (float) $agent->last_lng);
+    $destination = new Coordinate((float) $task->delivery_lat, (float) $task->delivery_lng);
+
+    $distance = $this->maps->distance($agentPoint, $destination);
+
+    // جلب موقع المستودع
+    $origin = null;
+    if ($task->pickup_warehouse_id) {
+        $warehouse = \App\Models\Warehouse::find($task->pickup_warehouse_id);
+
+        if ($warehouse && $warehouse->latitude && $warehouse->longitude) {
+            $origin = [
+                'lat'  => (float) $warehouse->latitude,
+                'lng'  => (float) $warehouse->longitude,
+                'name' => $warehouse->name,
+            ];
+        }
+    }
+
+    // Snapshot العنوان
+    $snapshot = $task->delivery_address_snapshot ?? [];
+
+    return [
+        'available' => true,
+        'task'      => $taskInfo,
+
+        'agent' => $this->formatAgent($agent),
+
+        'location' => [
+            'lat'           => round($agentPoint->latitude, 7),
+            'lng'           => round($agentPoint->longitude, 7),
+            'updated_at'    => $agent->last_ping_at?->toIso8601String(),
+            'updated_human' => $agent->last_ping_at?->diffForHumans() ?? 'الآن',
+            'is_recent'     => $agent->last_ping_at && $agent->last_ping_at->diffInMinutes(now()) < 5,
+        ],
+
+        'origin' => $origin,
+
+        'destination' => [
+            'lat'      => round($destination->latitude, 7),
+            'lng'      => round($destination->longitude, 7),
+            'city'     => data_get($snapshot, 'city'),
+            'district' => data_get($snapshot, 'district'),
+            'street'   => data_get($snapshot, 'street'),
+        ],
+
+        'route' => [
+            'distance_km'     => round($distance->distanceKm, 2),
+            'distance_meters' => (int) $distance->getDistanceMeters(),
+            'eta_minutes'     => $distance->durationMinutes,
+            'eta_seconds'     => $distance->getDurationSeconds(),
+            'provider'        => $distance->provider,
+        ],
+    ];
+}
+
+/**
+ * تنسيق بيانات المندوب
+ */
+protected function formatAgent(DeliveryAgent $agent): array
+{
+    return [
+        'name'         => $agent->short_name ?: $agent->full_name,
+        'full_name'    => $agent->full_name,
+        'phone_display' => $this->maskPhone($agent->phone),
+        'phone_full'   => $agent->phone,
+        'whatsapp'     => $agent->whatsapp,
+        'rating'       => round((float) $agent->rating_avg, 1),
+        'rating_count' => (int) $agent->rating_count,
+        'avatar'       => $agent->avatar_url,
+        'vehicle'      => $agent->vehicle,
+    ];
+}
+
+    /**
+     * توليد رابط تتبع عام.
+     */
+    public function generateTrackingLink(DeliveryTask $task): string
+    {
+        if (!$task->tracking_token) {
+            $task->update([
+                'tracking_token'      => hash('sha256', $task->id . microtime() . config('app.key')),
+                'tracking_expires_at' => now()->addDays(7),
+            ]);
+        }
+
+        return route('delivery.track.public', ['token' => $task->tracking_token]);
+    }
+
+    /**
+     * جلب بيانات التتبع عبر token (عام — بدون auth).
+     */
+    public function getByToken(string $token): ?DeliveryTask
+    {
+        $task = DeliveryTask::where('tracking_token', $token)
+            ->where('tracking_expires_at', '>', now())
+            ->first();
+
+        if ($task) {
+            $task->increment('tracking_views');
+            $task->update(['tracking_last_viewed_at' => now()]);
+        }
+
+        return $task;
+    }
+
+    protected function maskPhone(string $phone): string
+    {
+        if (strlen($phone) < 7) return $phone;
+        return substr($phone, 0, 4) . '***' . substr($phone, -3);
+    }
+}

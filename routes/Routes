@@ -1,0 +1,1701 @@
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Admin\BranchManagementController;
+use App\Http\Controllers\Admin\ProductManagementController;
+use App\Http\Controllers\Admin\CustomerManagementController;
+use App\Http\Controllers\Admin\CategoryController;
+use App\Http\Controllers\Admin\AttributeController;
+use App\Http\Controllers\Admin\BrandController;
+use App\Http\Controllers\Admin\OrderManagementController;
+use App\Http\Controllers\Admin\PaymentGatewayController;
+use App\Http\Controllers\Admin\ShippingCarrierController;
+use App\Http\Controllers\Admin\PromotionController;
+use App\Http\Controllers\Admin\BannerController;
+use App\Http\Controllers\Admin\FeaturedProductController;
+use App\Http\Controllers\Admin\FeaturedStoreController;
+use App\Http\Controllers\Admin\AdvertisingPackageController;
+use App\Http\Controllers\Admin\ReviewManagementController;
+use App\Http\Controllers\Admin\NotificationController;
+use App\Http\Controllers\Admin\SupportController;
+use App\Http\Controllers\Admin\ReturnController;
+
+/*
+|--------------------------------------------------------------------------
+| Admin Routes
+|--------------------------------------------------------------------------
+*/
+
+// Dashboard
+Route::get('/', function () {
+    return view('admin.dashboard');
+})->name('dashboard');
+
+// ==================== Branches Management ====================
+Route::get('/branches', [BranchManagementController::class, 'index'])->name('branches.index');
+Route::get('/branches/{branch}', [BranchManagementController::class, 'show'])->name('branches.show');
+Route::post('/branches/{branch}/approve', [BranchManagementController::class, 'approve'])->name('branches.approve');
+Route::post('/branches/{branch}/reject', [BranchManagementController::class, 'reject'])->name('branches.reject');
+Route::post('/branches/{branch}/suspend', [BranchManagementController::class, 'suspend'])->name('branches.suspend');
+Route::post('/branches/{branch}/ban', [BranchManagementController::class, 'ban'])->name('branches.ban');
+Route::post('/branches/{branch}/reactivate', [BranchManagementController::class, 'reactivate'])->name('branches.reactivate');
+
+// ==================== Products Management ====================
+Route::get('/products', [ProductManagementController::class, 'index'])->name('products.index');
+Route::get('/products/{product}', [ProductManagementController::class, 'show'])->name('products.show');
+Route::post('/products/{product}/approve', [ProductManagementController::class, 'approve'])->name('products.approve');
+Route::post('/products/{product}/reject', [ProductManagementController::class, 'reject'])->name('products.reject');
+Route::get('/products/{product}/edit', [ProductManagementController::class, 'edit'])->name('products.edit');
+Route::put('/products/{product}', [ProductManagementController::class, 'update'])->name('products.update');
+Route::delete('/products/{product}', [ProductManagementController::class, 'destroy'])->name('products.destroy');
+
+// ==================== Customers Management ====================
+Route::get('/customers', [CustomerManagementController::class, 'index'])->name('customers.index');
+Route::get('/customers/{customer}', [CustomerManagementController::class, 'show'])->name('customers.show');
+Route::post('/customers/{customer}/suspend', [CustomerManagementController::class, 'suspend'])->name('customers.suspend');
+Route::post('/customers/{customer}/reactivate', [CustomerManagementController::class, 'reactivate'])->name('customers.reactivate');
+
+// ==================== Categories Management ====================
+Route::resource('categories', CategoryController::class)->except(['show']);
+Route::get('/categories/{category}/attributes', [CategoryController::class, 'attributes'])->name('categories.attributes');
+Route::put('/categories/{category}/attributes', [CategoryController::class, 'updateAttributes'])->name('categories.attributes.update');
+
+// ==================== Attributes Management ====================
+Route::resource('attributes', AttributeController::class)->except(['show']);
+
+// ==================== Brands Management ====================
+Route::resource('brands', BrandController::class)->except(['show']);
+
+// ==================== Orders Management ====================
+Route::get('/orders', [OrderManagementController::class, 'index'])->name('orders.index');
+Route::get('/orders/export', [OrderManagementController::class, 'export'])->name('orders.export');
+Route::get('/orders/{order}', [OrderManagementController::class, 'show'])->name('orders.show');
+Route::get('/orders/{order}/edit', [OrderManagementController::class, 'edit'])->name('orders.edit');
+Route::put('/orders/{order}', [OrderManagementController::class, 'update'])->name('orders.update');
+Route::post('/orders/{order}/update-status', [OrderManagementController::class, 'updateStatus'])->name('orders.update-status');
+Route::post('/orders/{order}/cancel', [OrderManagementController::class, 'cancel'])->name('orders.cancel');
+Route::get('/orders/invoice/{subOrder}', [OrderManagementController::class, 'invoice'])->name('orders.invoice');
+
+// ==================== Payment Gateways ====================
+Route::resource('payment-gateways', PaymentGatewayController::class)->except(['show']);
+Route::post('/payment-gateways/{paymentGateway}/toggle', [PaymentGatewayController::class, 'toggle'])->name('payment-gateways.toggle');
+
+// ==================== Shipping Carriers ====================
+Route::prefix('shipping')->name('shipping.')->group(function () {
+    Route::get('/carriers', [ShippingCarrierController::class, 'index'])->name('carriers.index');
+    Route::get('/carriers/create', [ShippingCarrierController::class, 'create'])->name('carriers.create');
+    Route::post('/carriers', [ShippingCarrierController::class, 'store'])->name('carriers.store');
+    Route::get('/carriers/{carrier}/edit', [ShippingCarrierController::class, 'edit'])->name('carriers.edit');
+    Route::put('/carriers/{carrier}', [ShippingCarrierController::class, 'update'])->name('carriers.update');
+    Route::post('/carriers/{carrier}/toggle', [ShippingCarrierController::class, 'toggle'])->name('carriers.toggle');
+    Route::delete('/carriers/{carrier}', [ShippingCarrierController::class, 'destroy'])->name('carriers.destroy');
+});
+
+// ==================== Promotions ====================
+Route::resource('promotions', PromotionController::class)->except(['show']);
+Route::post('/promotions/{promotion}/toggle', [PromotionController::class, 'toggle'])->name('promotions.toggle');
+Route::post('/promotions/{promotion}/bulk-generate', [PromotionController::class, 'generateBulk'])->name('promotions.bulk-generate');
+
+// ==================== Banners ====================
+Route::resource('banners', BannerController::class)->except(['show']);
+Route::post('/banners/{banner}/toggle', [BannerController::class, 'toggle'])->name('banners.toggle');
+Route::get('/banners/{banner}/stats', [BannerController::class, 'stats'])->name('banners.stats');
+
+// ==================== Featured Products ====================
+Route::get('/featured-products', [FeaturedProductController::class, 'index'])->name('featured-products.index');
+Route::post('/featured-products', [FeaturedProductController::class, 'store'])->name('featured-products.store');
+Route::get('/featured-products/{featuredProduct}/edit', [FeaturedProductController::class, 'edit'])->name('featured-products.edit');
+Route::put('/featured-products/{featuredProduct}', [FeaturedProductController::class, 'update'])->name('featured-products.update');
+Route::delete('/featured-products/{featuredProduct}', [FeaturedProductController::class, 'destroy'])->name('featured-products.destroy');
+
+// ==================== Featured Stores ====================
+Route::get('/featured-stores', [FeaturedStoreController::class, 'index'])->name('featured-stores.index');
+Route::post('/featured-stores', [FeaturedStoreController::class, 'store'])->name('featured-stores.store');
+Route::get('/featured-stores/{featuredStore}/edit', [FeaturedStoreController::class, 'edit'])->name('featured-stores.edit');
+Route::put('/featured-stores/{featuredStore}', [FeaturedStoreController::class, 'update'])->name('featured-stores.update');
+Route::delete('/featured-stores/{featuredStore}', [FeaturedStoreController::class, 'destroy'])->name('featured-stores.destroy');
+
+// ==================== Advertising Packages ====================
+Route::prefix('advertising')->name('advertising.')->group(function () {
+    Route::get('/packages', [AdvertisingPackageController::class, 'index'])->name('packages.index');
+    Route::get('/packages/create', [AdvertisingPackageController::class, 'create'])->name('packages.create');
+    Route::post('/packages', [AdvertisingPackageController::class, 'store'])->name('packages.store');
+    Route::get('/packages/{package}', [AdvertisingPackageController::class, 'show'])->name('packages.show');
+    Route::get('/packages/{package}/edit', [AdvertisingPackageController::class, 'edit'])->name('packages.edit');
+    Route::put('/packages/{package}', [AdvertisingPackageController::class, 'update'])->name('packages.update');
+    Route::post('/packages/{package}/toggle', [AdvertisingPackageController::class, 'toggle'])->name('packages.toggle');
+    Route::delete('/packages/{package}', [AdvertisingPackageController::class, 'destroy'])->name('packages.destroy');
+});
+
+// ==================== Reviews Management ====================
+Route::get('/reviews', [ReviewManagementController::class, 'index'])->name('reviews.index');
+Route::post('/reviews/{review}/approve', [ReviewManagementController::class, 'approve'])->name('reviews.approve');
+Route::post('/reviews/{review}/reject', [ReviewManagementController::class, 'reject'])->name('reviews.reject');
+Route::post('/reviews/{review}/hide', [ReviewManagementController::class, 'hide'])->name('reviews.hide');
+Route::delete('/reviews/{review}', [ReviewManagementController::class, 'destroy'])->name('reviews.destroy');
+Route::get('/reviews/reports', [ReviewManagementController::class, 'reports'])->name('reviews.reports');
+Route::post('/reviews/reports/{report}', [ReviewManagementController::class, 'handleReport'])->name('reviews.handle-report');
+
+// ==================== Notifications ====================
+Route::prefix('notifications')->name('notifications.')->group(function () {
+    Route::get('/', [NotificationController::class, 'index'])->name('index');
+    Route::get('/create', [NotificationController::class, 'create'])->name('create');
+    Route::post('/', [NotificationController::class, 'store'])->name('store');
+    Route::post('/{bulkNotification}/send', [NotificationController::class, 'send'])->name('send');
+});
+
+// ==================== Support ====================
+Route::prefix('support')->name('support.')->group(function () {
+    Route::get('/dashboard', [SupportController::class, 'dashboard'])->name('dashboard');
+    Route::get('/tickets', [SupportController::class, 'tickets'])->name('tickets');
+    Route::get('/tickets/{ticket}', [SupportController::class, 'show'])->name('tickets.show');
+    Route::get('/agents', [SupportController::class, 'agents'])->name('agents');
+    Route::post('/agents', [SupportController::class, 'storeAgent'])->name('agents.store');
+    Route::post('/agents/{agent}/toggle', [SupportController::class, 'toggleAgent'])->name('agents.toggle');
+    Route::get('/departments', [SupportController::class, 'departments'])->name('departments');
+    Route::post('/departments', [SupportController::class, 'storeDepartment'])->name('departments.store');
+});
+
+// ==================== Returns ====================
+Route::prefix('returns')->name('returns.')->group(function () {
+    Route::get('/', [ReturnController::class, 'index'])->name('index');
+    Route::get('/{returnRequest}', [ReturnController::class, 'show'])->name('show');
+    Route::post('/{returnRequest}/decision', [ReturnController::class, 'decision'])->name('decision');
+    Route::post('/{returnRequest}/force-refund', [ReturnController::class, 'forceRefund'])->name('force-refund');
+    Route::get('/reasons', [ReturnController::class, 'reasons'])->name('reasons');
+    Route::post('/reasons', [ReturnController::class, 'storeReason'])->name('reasons.store');
+    Route::post('/reasons/{reason}/toggle', [ReturnController::class, 'toggleReason'])->name('reasons.toggle');
+    Route::get('/reasons/create', [ReturnController::class, 'createReason'])->name('reasons.create');
+    Route::get('/reasons/{reason}/edit', [ReturnController::class, 'editReason'])->name('reasons.edit');
+    Route::put('/reasons/{reason}', [ReturnController::class, 'updateReason'])->name('reasons.update');
+});
+use App\Http\Controllers\Admin\AdminWalletController;
+
+Route::prefix('wallets')->name('wallets.')->group(function () {
+    Route::get('/', [AdminWalletController::class, 'index'])->name('index');
+    Route::get('/{wallet}', [AdminWalletController::class, 'show'])->name('show');
+    Route::post('/{wallet}/credit', [AdminWalletController::class, 'credit'])->name('credit');
+    Route::post('/{wallet}/debit', [AdminWalletController::class, 'debit'])->name('debit');
+    Route::post('/{wallet}/freeze', [AdminWalletController::class, 'freeze'])->name('freeze');
+    Route::post('/{wallet}/unfreeze', [AdminWalletController::class, 'unfreeze'])->name('unfreeze');
+});
+
+Route::prefix('withdrawals')->name('withdrawals.')->group(function () {
+    Route::get('/', [AdminWalletController::class, 'withdrawals'])->name('index');
+    Route::post('/{withdrawal}/review', [AdminWalletController::class, 'reviewWithdrawal'])->name('review');
+});
+
+Route::prefix('deposits')->name('deposits.')->group(function () {
+    Route::get('/', [AdminWalletController::class, 'deposits'])->name('index');
+    Route::post('/{deposit}/review', [AdminWalletController::class, 'reviewDeposit'])->name('review');
+});
+use App\Http\Controllers\Admin\CommissionStructureController;
+use App\Http\Controllers\Admin\SubscriptionPlanController;
+use App\Http\Controllers\Admin\CommissionReportController;
+
+Route::prefix('commissions')->name('commissions.')->group(function () {
+    Route::get('/structures', [CommissionStructureController::class, 'index'])->name('structures.index');
+    Route::get('/structures/create', [CommissionStructureController::class, 'create'])->name('structures.create');
+    Route::post('/structures', [CommissionStructureController::class, 'store'])->name('structures.store');
+    Route::get('/structures/{structure}/edit', [CommissionStructureController::class, 'edit'])->name('structures.edit');
+    Route::put('/structures/{structure}', [CommissionStructureController::class, 'update'])->name('structures.update');
+    Route::delete('/structures/{structure}', [CommissionStructureController::class, 'destroy'])->name('structures.destroy');
+    Route::get('/reports', [CommissionReportController::class, 'index'])->name('reports');
+    Route::get('/reports/export', [CommissionReportController::class, 'export'])->name('reports.export');
+});
+
+Route::prefix('subscriptions')->name('subscriptions.')->group(function () {
+    Route::get('/plans', [SubscriptionPlanController::class, 'index'])->name('plans.index');
+    Route::get('/plans/create', [SubscriptionPlanController::class, 'create'])->name('plans.create');
+    Route::post('/plans', [SubscriptionPlanController::class, 'store'])->name('plans.store');
+    Route::get('/plans/{plan}/edit', [SubscriptionPlanController::class, 'edit'])->name('plans.edit');
+    Route::put('/plans/{plan}', [SubscriptionPlanController::class, 'update'])->name('plans.update');
+    Route::delete('/plans/{plan}', [SubscriptionPlanController::class, 'destroy'])->name('plans.destroy');
+});
+use App\Http\Controllers\Admin\BranchSubscriptionController;
+
+Route::prefix('subscriptions')->name('subscriptions.')->group(function () {
+    // ... مسارات الخطط
+    Route::get('/branches', [BranchSubscriptionController::class, 'index'])->name('branches');
+    Route::post('/branches/{subscription}/cancel', [BranchSubscriptionController::class, 'cancel'])->name('cancel');
+    Route::post('/branches/{subscription}/retry', [BranchSubscriptionController::class, 'retry'])->name('retry');
+});
+use App\Http\Controllers\Admin\ReportsDashboardController;
+
+Route::get('/reports-dashboard', [ReportsDashboardController::class, 'dashboard'])->name('reports.dashboard');
+use App\Http\Controllers\Admin\PageController;
+use App\Http\Controllers\Admin\MenuController;
+use App\Http\Controllers\Admin\BlogCategoryController;
+use App\Http\Controllers\Admin\BlogPostController;
+use App\Http\Controllers\Admin\BlogTagController;
+use App\Http\Controllers\Admin\FaqSectionController;
+use App\Http\Controllers\Admin\FaqController;
+use App\Http\Controllers\Admin\MediaController;
+use App\Http\Controllers\Admin\SettingController;
+
+/*
+|--------------------------------------------------------------------------
+| CMS Routes
+|--------------------------------------------------------------------------
+*/
+
+Route::prefix('cms')->name('cms.')->group(function () {
+
+    // ==================== Pages ====================
+    Route::get('/pages', [PageController::class, 'index'])->name('pages.index');
+    Route::get('/pages/create', [PageController::class, 'create'])->name('pages.create');
+    Route::post('/pages', [PageController::class, 'store'])->name('pages.store');
+    Route::get('/pages/{page}/edit', [PageController::class, 'edit'])->name('pages.edit');
+    Route::put('/pages/{page}', [PageController::class, 'update'])->name('pages.update');
+    Route::delete('/pages/{page}', [PageController::class, 'destroy'])->name('pages.destroy');
+
+    // ==================== Menus ====================
+    Route::get('/menus', [MenuController::class, 'index'])->name('menus.index');
+    Route::get('/menus/create', [MenuController::class, 'create'])->name('menus.create');
+    Route::post('/menus', [MenuController::class, 'store'])->name('menus.store');
+    Route::get('/menus/{menu}/edit', [MenuController::class, 'edit'])->name('menus.edit');
+    Route::put('/menus/{menu}', [MenuController::class, 'update'])->name('menus.update');
+    Route::delete('/menus/{menu}', [MenuController::class, 'destroy'])->name('menus.destroy');
+
+    // Menu Items
+    Route::post('/menus/{menu}/items', [MenuController::class, 'addItem'])->name('menus.items.store');
+    Route::put('/menus/items/{item}', [MenuController::class, 'updateItem'])->name('menus.items.update');
+    Route::delete('/menus/items/{item}', [MenuController::class, 'destroyItem'])->name('menus.items.destroy');
+
+    // ==================== Blog Categories ====================
+    Route::get('/blog/categories', [BlogCategoryController::class, 'index'])->name('blog.categories.index');
+    Route::get('/blog/categories/create', [BlogCategoryController::class, 'create'])->name('blog.categories.create');
+    Route::post('/blog/categories', [BlogCategoryController::class, 'store'])->name('blog.categories.store');
+    Route::get('/blog/categories/{category}/edit', [BlogCategoryController::class, 'edit'])->name('blog.categories.edit');
+    Route::put('/blog/categories/{category}', [BlogCategoryController::class, 'update'])->name('blog.categories.update');
+    Route::delete('/blog/categories/{category}', [BlogCategoryController::class, 'destroy'])->name('blog.categories.destroy');
+
+    // ==================== Blog Posts ====================
+    Route::get('/blog/posts', [BlogPostController::class, 'index'])->name('blog.posts.index');
+    Route::get('/blog/posts/create', [BlogPostController::class, 'create'])->name('blog.posts.create');
+    Route::post('/blog/posts', [BlogPostController::class, 'store'])->name('blog.posts.store');
+    Route::get('/blog/posts/{post}/edit', [BlogPostController::class, 'edit'])->name('blog.posts.edit');
+    Route::put('/blog/posts/{post}', [BlogPostController::class, 'update'])->name('blog.posts.update');
+    Route::delete('/blog/posts/{post}', [BlogPostController::class, 'destroy'])->name('blog.posts.destroy');
+
+    // ==================== Blog Tags ====================
+    Route::get('/blog/tags', [BlogTagController::class, 'index'])->name('blog.tags.index');
+    Route::get('/blog/tags/create', [BlogTagController::class, 'create'])->name('blog.tags.create');
+    Route::post('/blog/tags', [BlogTagController::class, 'store'])->name('blog.tags.store');
+    Route::get('/blog/tags/{tag}/edit', [BlogTagController::class, 'edit'])->name('blog.tags.edit');
+    Route::put('/blog/tags/{tag}', [BlogTagController::class, 'update'])->name('blog.tags.update');
+    Route::delete('/blog/tags/{tag}', [BlogTagController::class, 'destroy'])->name('blog.tags.destroy');
+
+    // ==================== FAQ Sections ====================
+    Route::get('/faq/sections', [FaqSectionController::class, 'index'])->name('faq.sections.index');
+    Route::get('/faq/sections/create', [FaqSectionController::class, 'create'])->name('faq.sections.create');
+    Route::post('/faq/sections', [FaqSectionController::class, 'store'])->name('faq.sections.store');
+    Route::get('/faq/sections/{section}/edit', [FaqSectionController::class, 'edit'])->name('faq.sections.edit');
+    Route::put('/faq/sections/{section}', [FaqSectionController::class, 'update'])->name('faq.sections.update');
+    Route::delete('/faq/sections/{section}', [FaqSectionController::class, 'destroy'])->name('faq.sections.destroy');
+
+    // ==================== FAQs ====================
+    Route::get('/faq/sections/{section}/faqs', [FaqController::class, 'index'])->name('faq.index');
+    Route::get('/faq/sections/{section}/faqs/create', [FaqController::class, 'create'])->name('faq.create');
+    Route::post('/faq/sections/{section}/faqs', [FaqController::class, 'store'])->name('faq.store');
+    Route::get('/faq/{faq}/edit', [FaqController::class, 'edit'])->name('faq.edit');
+    Route::put('/faq/{faq}', [FaqController::class, 'update'])->name('faq.update');
+    Route::delete('/faq/{faq}', [FaqController::class, 'destroy'])->name('faq.destroy');
+
+    // ==================== Media ====================
+    Route::get('/media', [MediaController::class, 'index'])->name('media.index');
+    Route::post('/media/upload', [MediaController::class, 'upload'])->name('media.upload');
+    Route::delete('/media/{media}', [MediaController::class, 'destroy'])->name('media.destroy');
+
+    // ==================== Settings ====================
+    Route::get('/settings', [SettingController::class, 'edit'])->name('settings.edit');
+    Route::put('/settings', [SettingController::class, 'update'])->name('settings.update');
+});
+use App\Http\Controllers\Admin\SettingsController;
+
+/*
+|--------------------------------------------------------------------------
+| Settings Routes
+|--------------------------------------------------------------------------
+*/
+Route::middleware(['maintenance.check'])->group(function () {
+
+    
+/*
+|--------------------------------------------------------------------------
+| Settings Routes
+|--------------------------------------------------------------------------
+*/
+
+Route::prefix('settings')->name('settings.')->group(function () {
+
+    // ═══════════════════════════════════════════════════════════════
+    // ✅ مسارات ثابتة — يجب أن تكون قبل {group}
+    // ═══════════════════════════════════════════════════════════════
+
+    // سجل التغييرات
+    Route::get('/audit-log', [SettingsController::class, 'auditLog'])
+        ->name('audit-log');
+
+    // اختبار البريد
+    Route::post('/test-email', [SettingsController::class, 'testEmail'])
+        ->name('test-email');
+
+    // ═══════════════════════════════════════════════════════════════
+    // ✅ مسارات المجموعات الديناميكية — بعد الثابتة
+    // ═══════════════════════════════════════════════════════════════
+
+    // عرض مجموعة (general, store, ..., delivery, agent, branch)
+    Route::get('/{group?}', [SettingsController::class, 'index'])
+        ->where('group', 'general|store|tax|shipping|payment|email|security|delivery|agent|branch')
+        ->name('index');
+
+    // تحديث مجموعة
+    Route::put('/{group}', [SettingsController::class, 'update'])
+        ->where('group', 'general|store|tax|shipping|payment|email|security|delivery|agent|branch')
+        ->name('update');
+});});
+use App\Http\Controllers\Admin\{
+    DeliveryAgentController, DeliveryTaskController,
+    DeliveryAssignmentController, DeliveryRtoController,
+    DeliveryReportsController,
+};
+
+Route::prefix('delivery')->name('delivery.')->group(function () {
+    // Agents
+    Route::resource('agents', DeliveryAgentController::class);
+    Route::post('agents/{agent}/verify-kyc', [DeliveryAgentController::class, 'verifyKyc'])->name('agents.verify-kyc');
+    Route::post('agents/{agent}/suspend', [DeliveryAgentController::class, 'suspend'])->name('agents.suspend');
+
+    // Tasks
+    Route::get('tasks', [DeliveryTaskController::class, 'index'])->name('tasks.index');
+    Route::get('tasks/{task}', [DeliveryTaskController::class, 'show'])->name('tasks.show');
+    Route::post('tasks/{task}/cancel', [DeliveryTaskController::class, 'cancel'])->name('tasks.cancel');
+
+    // Assignments
+    Route::get('assignments', [DeliveryAssignmentController::class, 'index'])->name('assignments.index');
+    Route::get('assignments/{task}/suggest', [DeliveryAssignmentController::class, 'suggest'])->name('assignments.suggest');
+    Route::post('assignments/{task}/assign', [DeliveryAssignmentController::class, 'assign'])->name('assignments.assign');
+    Route::post('assignments/bulk', [DeliveryAssignmentController::class, 'bulkAssign'])->name('assignments.bulk');
+    Route::post('assignments/{task}/reassign', [DeliveryAssignmentController::class, 'reassign'])->name('assignments.reassign');
+
+    // RTO
+    Route::get('rto', [DeliveryRtoController::class, 'index'])->name('rto.index');
+    Route::get('rto/{rto}', [DeliveryRtoController::class, 'show'])->name('rto.show');
+    Route::post('rto/{rto}/receive', [DeliveryRtoController::class, 'receive'])->name('rto.receive');
+    Route::post('rto/{rto}/review', [DeliveryRtoController::class, 'review'])->name('rto.review');
+
+    // Reports
+    Route::get('reports', [DeliveryReportsController::class, 'dashboard'])->name('reports.dashboard');
+    Route::get('reports/agents', [DeliveryReportsController::class, 'agents'])->name('reports.agents');
+});
+Route::prefix('delivery/agents')->name('delivery.agents.')->group(function () {
+    Route::get('/', [DeliveryAgentController::class, 'index'])->name('index');
+    Route::get('/create', [DeliveryAgentController::class, 'create'])->name('create');
+    Route::post('/', [DeliveryAgentController::class, 'store'])->name('store');
+
+    // ✅ AJAX: جلب بيانات البائع
+    Route::get('/ajax/branch-data', [DeliveryAgentController::class, 'getBranchData'])->name('branch-data');
+
+    Route::get('/{agent}', [DeliveryAgentController::class, 'show'])->name('show');
+    Route::get('/{agent}/edit', [DeliveryAgentController::class, 'edit'])->name('edit');
+    Route::put('/{agent}', [DeliveryAgentController::class, 'update'])->name('update');
+    Route::delete('/{agent}', [DeliveryAgentController::class, 'destroy'])->name('destroy');
+
+    // إجراءات
+    Route::post('/{agent}/verify-kyc', [DeliveryAgentController::class, 'verifyKyc'])->name('verify-kyc');
+    Route::post('/{agent}/suspend', [DeliveryAgentController::class, 'suspend'])->name('suspend');
+    Route::post('/{agent}/reactivate', [DeliveryAgentController::class, 'reactivate'])->name('reactivate');
+});
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Agent\{
+    DashboardController, TaskController, PODController,
+    ShiftController, ProfileController, WalletController,
+    PerformanceController, NotificationController,
+    IncidentController, SupportController,
+};
+
+// ═══════════════════════════════════════════════════════════════
+// Dashboard
+// ═══════════════════════════════════════════════════════════════
+Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+Route::post('/status', [DashboardController::class, 'updateStatus'])->name('status.update');
+Route::post('/ping', [DashboardController::class, 'pingLocation'])->name('ping');
+
+// ═══════════════════════════════════════════════════════════════
+// Tasks
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('tasks')->name('tasks.')->group(function () {
+    Route::get('/', [TaskController::class, 'index'])->name('index');
+    Route::get('/available', [TaskController::class, 'available'])->name('available');
+    Route::get('/{task}', [TaskController::class, 'show'])->name('show');
+
+    Route::post('/{task}/accept', [TaskController::class, 'accept'])->name('accept');
+    Route::post('/{task}/reject', [TaskController::class, 'reject'])->name('reject');
+    Route::post('/{task}/self-assign', [TaskController::class, 'selfAssign'])->name('self-assign');
+    Route::post('/{task}/status', [TaskController::class, 'updateStatus'])->name('update-status');
+    Route::post('/{task}/pickup', [TaskController::class, 'confirmPickup'])->name('pickup');
+    Route::post('/{task}/arrive', [TaskController::class, 'arriveAtCustomer'])->name('arrive');
+    Route::post('/{task}/attempts', [TaskController::class, 'recordAttempt'])->name('attempts.store');
+    Route::post('/{task}/postpone', [TaskController::class, 'postpone'])->name('postpone');
+    Route::post('/{task}/rto', [TaskController::class, 'initiateRto'])->name('rto');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// POD
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('tasks/{task}/pod')->name('pod.')->group(function () {
+    Route::get('/', [PODController::class, 'show'])->name('show');
+    Route::post('/signature', [PODController::class, 'submitSignature'])->name('signature');
+    Route::post('/photos', [PODController::class, 'submitPhotos'])->name('photos');
+    Route::post('/otp/send', [PODController::class, 'sendOtp'])->name('otp.send');
+    Route::post('/otp/verify', [PODController::class, 'verifyOtp'])->name('otp.verify');
+    Route::post('/complete', [PODController::class, 'complete'])->name('complete');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Shifts
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('shifts')->name('shifts.')->group(function () {
+    Route::get('/', [ShiftController::class, 'index'])->name('index');
+    Route::post('/check-in', [ShiftController::class, 'checkIn'])->name('check-in');
+    Route::post('/check-out', [ShiftController::class, 'checkOut'])->name('check-out');
+    Route::post('/break', [ShiftController::class, 'toggleBreak'])->name('break');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Wallet
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('wallet')->name('wallet.')->group(function () {
+    Route::get('/', [WalletController::class, 'index'])->name('index');
+    Route::post('/withdraw', [WalletController::class, 'withdraw'])->name('withdraw');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Performance
+// ═══════════════════════════════════════════════════════════════
+Route::get('/performance', [PerformanceController::class, 'index'])->name('performance.index');
+
+// ═══════════════════════════════════════════════════════════════
+// Notifications
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('notifications')->name('notifications.')->group(function () {
+    Route::get('/', [NotificationController::class, 'index'])->name('index');
+    Route::post('/{id}/read', [NotificationController::class, 'markAsRead'])->name('read');
+    Route::post('/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('mark-all');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Incidents
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('incidents')->name('incidents.')->group(function () {
+    Route::get('/', [IncidentController::class, 'index'])->name('index');
+    Route::post('/', [IncidentController::class, 'store'])->name('store');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Support
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('support')->name('support.')->group(function () {
+    Route::get('/', [SupportController::class, 'index'])->name('index');
+    Route::post('/', [SupportController::class, 'store'])->name('store');
+});
+
+// ═══════════════════════════════════════════════════════════════
+// Profile
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('profile')->name('profile.')->group(function () {
+    Route::get('/', [ProfileController::class, 'edit'])->name('edit');
+    Route::put('/', [ProfileController::class, 'update'])->name('update');
+    Route::put('/password', [ProfileController::class, 'updatePassword'])->name('password');
+    Route::post('/documents', [ProfileController::class, 'uploadDocument'])->name('documents.upload');
+});
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Branch\BranchController;
+use App\Http\Controllers\Branch\OnboardingController;
+use App\Http\Controllers\Branch\ProductController;
+use App\Http\Controllers\Branch\WarehouseController;
+use App\Http\Controllers\Branch\InventoryController;
+use App\Http\Controllers\Branch\VariantController;
+use App\Http\Controllers\Branch\OrderController as BranchOrderController;
+use App\Http\Controllers\Branch\ShippingController;
+use App\Http\Controllers\Branch\BranchBannerController;
+use App\Http\Controllers\Branch\ShipmentController;
+use App\Http\Controllers\Branch\PromotionController;
+use App\Http\Controllers\Branch\AdvertisingController;
+use App\Http\Controllers\Branch\ReviewController;
+use App\Http\Controllers\Branch\ReturnController;
+
+/*
+|--------------------------------------------------------------------------
+| Branch Routes
+|--------------------------------------------------------------------------
+*/
+
+// ==================== Onboarding ====================
+Route::get('/onboarding', [OnboardingController::class, 'showForm'])->name('onboarding');
+Route::post('/onboarding', [OnboardingController::class, 'store'])->name('onboarding.store');
+
+// ==================== Dashboard & Settings ====================
+Route::get('/dashboard', [BranchController::class, 'dashboard'])->name('dashboard');
+Route::get('/settings', [BranchController::class, 'settings'])->name('settings');
+Route::put('/settings', [BranchController::class, 'updateSettings'])->name('settings.update');
+Route::get('/pending', [BranchController::class, 'pending'])->name('pending');
+
+// ==================== Products ====================
+Route::resource('products', ProductController::class)->except(['show']);
+
+// ==================== Variants ====================
+Route::delete('/variants/{variant}', [VariantController::class, 'destroy'])->name('variants.destroy');
+
+// ==================== Warehouses ====================
+Route::resource('warehouses', WarehouseController::class)->except(['show']);
+
+// ==================== Inventory ====================
+Route::prefix('inventory')->name('inventory.')->group(function () {
+    Route::get('/', [InventoryController::class, 'index'])->name('index');
+    Route::get('/create', [InventoryController::class, 'create'])->name('create');
+    Route::post('/', [InventoryController::class, 'store'])->name('store');
+    Route::get('/{inventory}/movements', [InventoryController::class, 'movements'])->name('movements');
+    Route::get('/product/{product}/movements', [InventoryController::class, 'productMovements'])->name('product-movements');
+});
+
+// ==================== Orders ====================
+Route::prefix('orders')->name('orders.')->group(function () {
+    Route::get('/', [BranchOrderController::class, 'index'])->name('index');
+    Route::get('/export', [BranchOrderController::class, 'export'])->name('export');
+    Route::get('/{subOrder}', [BranchOrderController::class, 'show'])->name('show');
+    Route::post('/{subOrder}/update-status', [BranchOrderController::class, 'updateStatus'])->name('update-status');
+    Route::post('/{subOrder}/reject', [BranchOrderController::class, 'reject'])->name('reject');
+    Route::get('/{subOrder}/invoice', [BranchOrderController::class, 'invoice'])->name('invoice');
+});
+
+// ==================== Shipping Settings & Zones & Methods ====================
+Route::prefix('shipping')->name('shipping.')->group(function () {
+    Route::get('/settings', [ShippingController::class, 'settings'])->name('settings');
+    Route::put('/settings', [ShippingController::class, 'updateSettings'])->name('settings.update');
+
+    Route::get('/zones', [ShippingController::class, 'zones'])->name('zones.index');
+    Route::get('/zones/create', [ShippingController::class, 'createZone'])->name('zones.create');
+    Route::post('/zones', [ShippingController::class, 'storeZone'])->name('zones.store');
+    Route::get('/zones/{zone}/edit', [ShippingController::class, 'editZone'])->name('zones.edit');
+    Route::put('/zones/{zone}', [ShippingController::class, 'updateZone'])->name('zones.update');
+    Route::delete('/zones/{zone}', [ShippingController::class, 'destroyZone'])->name('zones.destroy');
+
+    Route::post('/zones/{zone}/methods', [ShippingController::class, 'storeMethod'])->name('methods.store');
+    Route::put('/methods/{method}', [ShippingController::class, 'updateMethod'])->name('methods.update');
+    Route::delete('/methods/{method}', [ShippingController::class, 'destroyMethod'])->name('methods.destroy');
+});
+
+// ==================== Shipments ====================
+Route::prefix('shipments')->name('shipments.')->group(function () {
+    Route::get('/', [ShipmentController::class, 'index'])->name('index');
+    Route::get('/create/{subOrder}', [ShipmentController::class, 'create'])->name('create');
+    Route::post('/{subOrder}', [ShipmentController::class, 'store'])->name('store');
+    Route::get('/{shipment}', [ShipmentController::class, 'show'])->name('show');
+    Route::post('/{shipment}/status', [ShipmentController::class, 'updateStatus'])->name('update-status');
+    Route::post('/{shipment}/sync', [ShipmentController::class, 'syncTracking'])->name('sync');
+});
+
+// ==================== Promotions ====================
+Route::resource('promotions', PromotionController::class)->except(['show']);
+Route::post('/promotions/{promotion}/toggle', [PromotionController::class, 'toggle'])->name('promotions.toggle');
+Route::post('/promotions/{promotion}/bulk-generate', [PromotionController::class, 'generateBulk'])->name('promotions.bulk-generate');
+
+// ==================== Advertising ====================
+Route::prefix('advertising')->name('advertising.')->group(function () {
+    Route::get('/packages', [AdvertisingController::class, 'packages'])->name('packages');
+    Route::get('/purchase/{package}', [AdvertisingController::class, 'purchaseForm'])->name('purchase');
+    Route::post('/purchase/{package}', [AdvertisingController::class, 'purchase'])->name('purchase.store');
+    Route::get('/my-ads', [AdvertisingController::class, 'myAds'])->name('my-ads');
+
+    // ✅ المسارات الجديدة لإضافة المنتجات
+    Route::get('/my-ads/{purchase}/add-products', [AdvertisingController::class, 'addProductsForm'])
+        ->name('add-products.form');
+    Route::post('/my-ads/{purchase}/add-products', [AdvertisingController::class, 'addProducts'])
+        ->name('add-products');
+
+    // ✅ مسار التجديد
+    Route::post('/my-ads/{purchase}/renew', [AdvertisingController::class, 'renew'])
+        ->name('renew');
+});
+
+// ==================== Reviews ====================
+Route::get('/reviews', [ReviewController::class, 'index'])->name('reviews.index');
+Route::post('/reviews/{review}/reply', [ReviewController::class, 'reply'])->name('reviews.reply');
+Route::post('/reviews/{review}/report', [ReviewController::class, 'report'])->name('reviews.report');
+
+// ==================== Returns & Replacements ====================
+Route::prefix('returns')->name('returns.')->group(function () {
+    Route::get('/', [ReturnController::class, 'index'])->name('index');
+    Route::get('/{returnRequest}', [ReturnController::class, 'show'])->name('show');
+    Route::post('/{returnRequest}/approve', [ReturnController::class, 'approve'])->name('approve');
+    Route::post('/{returnRequest}/reject', [ReturnController::class, 'reject'])->name('reject');
+    Route::post('/{returnRequest}/receive', [ReturnController::class, 'receive'])->name('receive');
+    Route::post('/{returnRequest}/inspect', [ReturnController::class, 'inspect'])->name('inspect');
+});
+use App\Http\Controllers\Branch\CommissionController;
+
+Route::prefix('commissions')->name('commissions.')->group(function () {
+    Route::get('/', [CommissionController::class, 'index'])->name('index');
+    Route::get('/export', [CommissionController::class, 'export'])->name('export');
+});
+use App\Http\Controllers\Branch\SubscriptionController;
+
+Route::prefix('subscriptions')->name('subscriptions.')->group(function () {
+    Route::get('/', [SubscriptionController::class, 'index'])->name('index');
+    Route::post('/subscribe/{plan}', [SubscriptionController::class, 'subscribe'])->name('subscribe');
+    Route::post('/cancel', [SubscriptionController::class, 'cancel'])->name('cancel');
+});
+Route::prefix('banners')->name('banners.')->group(function () {
+    Route::get('/', [BranchBannerController::class, 'index'])->name('index');
+    Route::get('/create/{purchase?}', [BranchBannerController::class, 'create'])->name('create');
+    Route::post('/', [BranchBannerController::class, 'store'])->name('store');
+    Route::get('/{banner}/edit', [BranchBannerController::class, 'edit'])->name('edit');
+    Route::put('/{banner}', [BranchBannerController::class, 'update'])->name('update');
+    Route::delete('/{banner}', [BranchBannerController::class, 'destroy'])->name('destroy');
+});
+use App\Http\Controllers\Branch\ReportsDashboardController;
+
+Route::get('/reports-dashboard', [ReportsDashboardController::class, 'dashboard'])->name('reports.dashboard');
+<?php
+
+use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Support\TicketController as SupportTicketController;
+
+// ✅ المسار الرئيسي للوحة الدعم (يستخدم الكنترولر ويمرر $tickets)
+Route::get('/', [SupportTicketController::class, 'dashboard'])->name('dashboard');
+
+// ✅ مسار بديل بنفس الاسم (اختياري، لكن الأفضل توحيده)
+// Route::get('/dashboard', [SupportTicketController::class, 'dashboard'])->name('dashboard.alt');
+
+Route::get('/tickets', [SupportTicketController::class, 'index'])->name('tickets.index');
+Route::get('/tickets/{ticket}', [SupportTicketController::class, 'show'])->name('tickets.show');
+Route::post('/tickets/{ticket}/assign-me', [SupportTicketController::class, 'assignToMe'])->name('tickets.assign-me');
+Route::post('/tickets/{ticket}/reassign', [SupportTicketController::class, 'reassign'])->name('tickets.reassign');
+Route::post('/tickets/{ticket}/status', [SupportTicketController::class, 'changeStatus'])->name('tickets.change-status');
+Route::post('/tickets/{ticket}/priority', [SupportTicketController::class, 'changePriority'])->name('tickets.change-priority');
+Route::post('/tickets/{ticket}/department', [SupportTicketController::class, 'changeDepartment'])->name('tickets.change-department');
+Route::post('/tickets/{ticket}/reply', [SupportTicketController::class, 'reply'])->name('tickets.reply');
+Route::post('/tickets/{ticket}/escalate', [SupportTicketController::class, 'escalate'])->name('tickets.escalate');
+<?php
+
+use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\Auth\PasswordResetController;
+use App\Http\Controllers\Auth\ProfileController;
+use App\Http\Controllers\Frontend\HomeController;
+use App\Http\Controllers\Frontend\DashboardController;
+use App\Http\Controllers\Frontend\ProductController as FrontendProductController;
+use App\Http\Controllers\WishlistController;
+use App\Http\Controllers\CompareController;
+use App\Http\Controllers\CartController;
+use App\Http\Controllers\ChatController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\NotificationPreferenceController;
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\Customer\ShipmentController as CustomerShipmentController;
+use App\Http\Controllers\BannerTrackingController;
+use App\Http\Controllers\ReviewController;
+use App\Http\Controllers\TicketController;
+use App\Http\Controllers\Customer\ReturnController;
+use App\Http\Controllers\WalletController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ReportScheduleController;
+use App\Http\Controllers\SavedReportController;
+use App\Http\Controllers\Frontend\PageController as FrontendPageController;
+use App\Http\Controllers\Frontend\BlogController as FrontendBlogController;
+use App\Http\Controllers\Frontend\FaqController as FrontendFaqController;
+use Illuminate\Support\Facades\Route;
+
+/*
+|--------------------------------------------------------------------------
+| Web Routes
+|--------------------------------------------------------------------------
+*/
+
+// ==================== الصفحة الرئيسية ====================
+Route::get('/', [HomeController::class, 'index'])->name('home');
+
+// ==================== صفحات ثابتة ====================
+Route::view('/about', 'frontend.pages.about')->name('about');
+Route::view('/contact', 'frontend.pages.contact')->name('contact');
+Route::view('/privacy', 'frontend.pages.privacy')->name('privacy');
+Route::view('/terms', 'frontend.pages.terms')->name('terms');
+
+// ==================== المصادقة ====================
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'showLoginForm'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->name('login.submit');
+
+    Route::get('/register', [AuthController::class, 'showRegisterForm'])->name('register');
+    Route::post('/register', [AuthController::class, 'register'])->name('register.submit');
+
+    Route::get('/login/phone', [AuthController::class, 'showPhoneLoginForm'])->name('login.phone');
+    Route::post('/login/phone', [AuthController::class, 'loginWithPhone'])->name('login.phone.submit');
+
+    Route::get('/forgot-password', [PasswordResetController::class, 'showForgotForm'])->name('password.request');
+    Route::post('/forgot-password', [PasswordResetController::class, 'sendResetLink'])->name('password.email');
+    Route::get('/reset-password/{token}', [PasswordResetController::class, 'showResetForm'])->name('password.reset');
+    Route::post('/reset-password', [PasswordResetController::class, 'reset'])->name('password.update');
+});
+
+// ==================== التحقق من البريد الإلكتروني ====================
+Route::middleware('auth')->group(function () {
+    Route::get('/verify-email', [AuthController::class, 'showVerificationNotice'])->name('verification.notice');
+    Route::get('/verify-email/{token}', [AuthController::class, 'verifyEmail'])->name('verification.verify');
+    Route::post('/verify-email/resend', [AuthController::class, 'resendVerification'])
+        ->name('verification.resend')->middleware('throttle:1,1');
+
+    Route::get('/verify-phone', [AuthController::class, 'showPhoneVerification'])->name('verification.phone.notice');
+    Route::post('/verify-phone', [AuthController::class, 'verifyPhone'])->name('verification.phone.verify');
+    Route::post('/verify-phone/resend', [AuthController::class, 'resendPhoneVerification'])
+        ->name('verification.phone.resend')->middleware('throttle:1,1');
+});
+
+// ==================== المستخدمين المسجلين ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+    Route::post('/logout/all', [AuthController::class, 'logoutAllDevices'])->name('logout.all');
+
+    Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+    // الملف الشخصي
+    Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+    Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::put('/profile/avatar', [ProfileController::class, 'updateAvatar'])->name('profile.avatar.update');
+    Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password.update');
+    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+});
+
+// ==================== لوحة المشرف ====================
+Route::middleware(['auth', 'verified', 'role:super_admin,admin'])
+    ->prefix('admin')
+    ->name('admin.')
+    ->group(base_path('routes/admin.php'));
+
+// ==================== لوحة البائع ====================
+Route::middleware(['auth', 'verified', 'role:branch'])
+    ->prefix('branch')
+    ->name('branch.')
+    ->group(base_path('routes/branch.php'));
+
+// ==================== لوحة الدعم الفني ====================
+Route::middleware(['auth', 'verified', 'role:support'])
+    ->prefix('support')
+    ->name('support.')
+    ->group(base_path('routes/support.php'));
+
+// ==================== مسارات العميل ====================
+Route::middleware(['auth', 'verified'])
+    ->prefix('customer')
+    ->name('customer.')
+    ->group(function () {
+        Route::resource('addresses', \App\Http\Controllers\Customer\AddressController::class);
+        Route::put('addresses/{address}/default', [\App\Http\Controllers\Customer\AddressController::class, 'setDefault'])
+            ->name('addresses.default');
+    });
+
+// ================================================================
+// ✅ مسارات السلة (مُحدَّثة بالكامل - الدفعة 8)
+// ================================================================
+Route::prefix('cart')->name('cart.')->group(function () {
+
+    // عرض السلة
+    Route::get('/', [CartController::class, 'index'])->name('index');
+
+    // إضافة منتج (مع Rate Limiting)
+    Route::post('/add/{product}', [CartController::class, 'add'])
+        ->middleware('throttle.cart:30')
+        ->name('add');
+
+    // تحديث كمية عنصر
+    Route::post('/{cartItem}/update', [CartController::class, 'update'])->name('update');
+
+    // حذف عنصر
+    Route::delete('/{cartItem}', [CartController::class, 'remove'])->name('remove');
+
+    // تفريغ السلة بالكامل
+    Route::post('/clear', [CartController::class, 'clear'])->name('clear');
+
+    // ✅ حذف جميع منتجات بائع معين
+    Route::delete('/branch/{branch}', [CartController::class, 'removeBranch'])->name('remove-branch');
+
+    // ✅ حفظ للاحقاً
+    Route::post('/items/{cartItem}/save-for-later', [CartController::class, 'saveForLater'])->name('save-for-later');
+
+    // ✅ نقل من محفوظ إلى السلة
+    Route::post('/items/{cartItem}/move-to-cart', [CartController::class, 'moveToCart'])->name('move-to-cart');
+
+    // ✅ الكوبونات
+    Route::post('/coupon', [CartController::class, 'applyCoupon'])
+        ->middleware('coupon.throttle')
+        ->name('coupon.apply');
+
+    Route::post('/coupon/remove', [CartController::class, 'removeCoupon'])->name('coupon.remove');
+
+    // ✅ المحفظة ونقاط الولاء (تحتاج تسجيل دخول)
+    Route::middleware('auth')->group(function () {
+        Route::post('/apply-wallet', [CartController::class, 'applyWallet'])->name('apply-wallet');
+        Route::post('/apply-loyalty', [CartController::class, 'applyLoyalty'])->name('apply-loyalty');
+    });
+});
+
+// ==================== المنتجات ====================
+Route::get('/products', [FrontendProductController::class, 'index'])->name('products.index');
+Route::get('/products/{product}', [FrontendProductController::class, 'show'])->name('products.show');
+
+// ==================== المفضلة والمقارنة ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    // المفضلة
+    Route::get('/wishlist', [WishlistController::class, 'index'])->name('wishlist.index');
+    Route::post('/wishlist/toggle/{product}', [WishlistController::class, 'toggle'])->name('wishlist.toggle');
+    Route::delete('/wishlist/{item}', [WishlistController::class, 'remove'])->name('wishlist.remove');
+
+    // المقارنة
+    Route::get('/compare', [CompareController::class, 'index'])->name('compare.index');
+    Route::post('/compare/toggle/{product}', [CompareController::class, 'toggle'])->name('compare.toggle');
+    Route::delete('/compare/{product}', [CompareController::class, 'remove'])->name('compare.remove');
+    Route::post('/compare/clear', [CompareController::class, 'clear'])->name('compare.clear');
+});
+
+Route::get('/wishlist/create', fn() => redirect()->route('wishlist.index'))->name('wishlist.create');
+Route::post('/wishlist', [WishlistController::class, 'store'])->name('wishlist.store');
+Route::get('/wishlist/{wishlist}', [WishlistController::class, 'show'])->name('wishlist.show');
+Route::put('/wishlist/{wishlist}', [WishlistController::class, 'update'])->name('wishlist.update');
+Route::delete('/wishlist/{wishlist}', [WishlistController::class, 'destroy'])->name('wishlist.destroy');
+
+// ==================== المحادثات والإشعارات ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    // المحادثات
+    Route::get('/chat', [ChatController::class, 'index'])->name('chat.index');
+    Route::get('/chat/{conversation}', [ChatController::class, 'show'])->name('chat.show');
+    Route::post('/chat/{conversation}/send', [ChatController::class, 'sendMessage'])->name('chat.send');
+    Route::post('/chat/start/product/{product}', [ChatController::class, 'startFromProduct'])->name('chat.start.product');
+    Route::post('/chat/start/store/{branch}', [ChatController::class, 'startFromStore'])->name('chat.start.store');
+    Route::post('/chat/{conversation}/block', [ChatController::class, 'block'])->name('chat.block');
+    Route::post('/chat/{conversation}/unblock', [ChatController::class, 'unblock'])->name('chat.unblock');
+
+    // الإشعارات
+    Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::post('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])->name('notifications.mark-read');
+    Route::post('/notifications/mark-all-read', [NotificationController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
+    Route::delete('/notifications/{id}', [NotificationController::class, 'destroy'])->name('notifications.destroy');
+
+    Route::get('/notification-settings', [NotificationPreferenceController::class, 'edit'])->name('notifications.settings');
+    Route::put('/notification-settings', [NotificationPreferenceController::class, 'update'])->name('notifications.settings.update');
+});
+
+// ================================================================
+// ✅ الطلبات + الدفع (مع validate.cart على checkout)
+// ================================================================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+
+    // ✅ checkout مع validate.cart
+    Route::get('/checkout', [OrderController::class, 'checkout'])
+        ->middleware('validate.cart')
+        ->name('orders.checkout');
+
+    Route::post('/orders', [OrderController::class, 'store'])->name('orders.store');
+    Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
+    Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])->name('orders.cancel');
+    Route::post('/orders/{order}/reorder', [OrderController::class, 'reorder'])->name('orders.reorder');
+    Route::get('/orders/{order}/invoice', [OrderController::class, 'downloadInvoice'])
+    ->name('orders.invoice');
+});
+
+// ==================== الدفع ====================
+// ═══════════════════════════════════════════════════════════
+// 💳 مسارات الدفع
+// ═══════════════════════════════════════════════════════════
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/payment/{order}', [PaymentController::class, 'show'])->name('payment.show');
+    Route::post('/payment/{order}/process', [PaymentController::class, 'process'])->name('payment.process');
+    Route::get('/payment/{order}/success', [PaymentController::class, 'success'])->name('payment.success');
+    Route::get('/payment/{order}/failed', [PaymentController::class, 'failed'])->name('payment.failed');
+});
+
+// ✅ Callback من Moyasar (بدون auth — يعود العميل من 3DS)
+Route::get('/payment/callback/{gateway}', [PaymentController::class, 'callback'])
+    ->name('payment.callback');
+
+// ✅ Webhook (بدون auth — server-to-server)
+Route::post('/payment/webhook/{gateway}', [PaymentController::class, 'webhook'])
+    ->name('payment.webhook');
+
+// ═══════════════════════════════════════════════════════════
+// 🧪 3DS وهمي (للتطوير فقط)
+// ═══════════════════════════════════════════════════════════
+if (app()->environment(['local', 'testing', 'development'])) {
+    Route::middleware('auth')->group(function () {
+        Route::get('/payment/mock-3ds/{transaction}', [PaymentController::class, 'mock3ds'])
+            ->name('payment.mock-3ds');
+        Route::post('/payment/mock-3ds/{transaction}/verify', [PaymentController::class, 'mockVerify3ds'])
+            ->name('payment.mock-3ds.verify');
+    });
+}
+
+// Webhook (بدون مصادقة - مع توقيع)
+Route::post('/payment/webhook/{gateway}', [PaymentController::class, 'webhook'])->name('payment.webhook');
+
+// ==================== تتبع الشحنات ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/shipment/track/{shipment}', [CustomerShipmentController::class, 'track'])->name('shipment.track');
+});
+
+// ==================== Banners ====================
+Route::post('/banners/{banner}/track-click', [BannerTrackingController::class, 'trackClick'])->name('banners.track-click');
+
+// ==================== المراجعات ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::post('/products/{product}/reviews', [ReviewController::class, 'store'])->name('reviews.store');
+    Route::put('/reviews/{review}', [ReviewController::class, 'update'])->name('reviews.update');
+    Route::delete('/reviews/{review}', [ReviewController::class, 'destroy'])->name('reviews.destroy');
+    Route::post('/reviews/{review}/vote', [ReviewController::class, 'vote'])->name('reviews.vote');
+    Route::post('/reviews/{review}/report', [ReviewController::class, 'report'])->name('reviews.report');
+});
+
+// ==================== التذاكر ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/tickets', [TicketController::class, 'index'])->name('tickets.index');
+    Route::get('/tickets/create', [TicketController::class, 'create'])->name('tickets.create');
+    Route::post('/tickets', [TicketController::class, 'store'])->name('tickets.store');
+    Route::get('/tickets/{ticket}', [TicketController::class, 'show'])->name('tickets.show');
+    Route::post('/tickets/{ticket}/reply', [TicketController::class, 'reply'])->name('tickets.reply');
+    Route::post('/tickets/{ticket}/close', [TicketController::class, 'close'])->name('tickets.close');
+    Route::post('/tickets/{ticket}/reopen', [TicketController::class, 'reopen'])->name('tickets.reopen');
+    Route::post('/tickets/{ticket}/rate', [TicketController::class, 'rate'])->name('tickets.rate');
+});
+
+// ==================== المرتجعات ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::prefix('returns')->name('customer.returns.')->group(function () {
+        // القائمة
+        Route::get('/', [ReturnController::class, 'index'])->name('index');
+
+        // إنشاء
+        Route::get('/orders/{order}/items/{orderItem}/create',
+            [ReturnController::class, 'create'])->name('create');
+
+        Route::post('/orders/{order}/items/{orderItem}',
+            [ReturnController::class, 'store'])->name('store');
+
+        // عرض/إجراءات
+        Route::get('/{returnRequest}', [ReturnController::class, 'show'])->name('show');
+
+        Route::post('/{returnRequest}/cancel',
+            [ReturnController::class, 'cancel'])->name('cancel');
+
+        // ✅ جديد: تسجيل شحن الإرجاع
+        Route::post('/{returnRequest}/ship',
+            [ReturnController::class, 'ship'])->name('ship');
+
+        // ✅ جديد: اختيار منتج بديل
+        Route::post('/{returnRequest}/select-replacement',
+            [ReturnController::class, 'selectReplacement'])->name('select-replacement');
+
+        // تصعيد
+        Route::post('/{returnRequest}/escalate',
+            [ReturnController::class, 'escalate'])->name('escalate');
+    });
+});
+
+// ==================== المحفظة ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/wallet', [WalletController::class, 'index'])->name('wallet.index');
+    Route::get('/wallet/deposit', [WalletController::class, 'showDepositForm'])->name('wallet.deposit');
+    Route::post('/wallet/deposit', [WalletController::class, 'deposit'])->name('wallet.deposit.submit');
+    Route::get('/wallet/withdraw', [WalletController::class, 'showWithdrawForm'])->name('wallet.withdraw');
+    Route::post('/wallet/withdraw', [WalletController::class, 'withdraw'])->name('wallet.withdraw.submit');
+});
+
+// ==================== التقارير ====================
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    Route::get('/reports/export', [ReportController::class, 'export'])->name('reports.export');
+    Route::get('/reports/export/pdf', [ReportController::class, 'exportPdf'])->name('reports.export.pdf');
+
+    Route::get('/reports/schedules', [ReportScheduleController::class, 'index'])->name('reports.schedules.index');
+    Route::get('/reports/schedules/create', [ReportScheduleController::class, 'create'])->name('reports.schedules.create');
+    Route::post('/reports/schedules', [ReportScheduleController::class, 'store'])->name('reports.schedules.store');
+    Route::delete('/reports/schedules/{schedule}', [ReportScheduleController::class, 'destroy'])->name('reports.schedules.destroy');
+
+    Route::get('/reports/saved', [SavedReportController::class, 'index'])->name('reports.saved.index');
+    Route::get('/reports/saved/{savedReport}/download', [SavedReportController::class, 'download'])->name('reports.saved.download');
+});
+
+// ==================== CMS Public Routes ====================
+Route::get('/pages/{slug}', [FrontendPageController::class, 'show'])->name('page.show');
+Route::get('/blog', [FrontendBlogController::class, 'index'])->name('blog.index');
+Route::get('/blog/{slug}', [FrontendBlogController::class, 'show'])->name('blog.show');
+Route::get('/faq', [FrontendFaqController::class, 'index'])->name('faq.index');
+
+// ==================== 🔐 License Routes ====================
+Route::prefix('license')->name('license.')->group(function () {
+    Route::get('/', function () {
+        $info = app(\App\Services\License\LicenseService::class)->getInfo();
+        return view('license.show', compact('info'));
+    })->name('show');
+
+    Route::get('/setup', [\App\Http\Controllers\LicenseSetupController::class, 'show'])->name('setup.show');
+    Route::post('/setup/authenticate', [\App\Http\Controllers\LicenseSetupController::class, 'authenticate'])->name('setup.authenticate');
+    Route::post('/setup/update', [\App\Http\Controllers\LicenseSetupController::class, 'updateKey'])->name('setup.update');
+    Route::delete('/setup/clear', [\App\Http\Controllers\LicenseSetupController::class, 'clearKey'])->name('setup.clear');
+    Route::post('/setup/logout', [\App\Http\Controllers\LicenseSetupController::class, 'logout'])->name('setup.logout');
+
+    Route::get('/expired', fn() => view('license.expired', [
+        'type' => 'expired',
+        'message' => 'انتهت صلاحية الترخيص.',
+        'context' => [],
+    ]))->name('expired');
+
+    Route::get('/missing', fn() => view('license.missing', [
+        'type' => 'missing_key',
+        'message' => 'مفتاح الترخيص غير موجود.',
+    ]))->name('missing');
+
+    Route::get('/invalid', fn() => view('license.invalid', [
+        'type' => 'invalid',
+        'message' => 'الترخيص غير صالح.',
+    ]))->name('invalid');
+
+    Route::get('/domain-mismatch', fn() => view('license.domain-mismatch', [
+        'type' => 'domain_mismatch',
+        'message' => 'النطاق غير مطابق.',
+        'context' => [],
+    ]))->name('domain-mismatch');
+});
+// ═══════════════════════════════════════════════════════════════
+// Delivery Tracking (Public — بدون auth)
+// ═══════════════════════════════════════════════════════════════
+Route::prefix('track/delivery')->name('delivery.track.')->group(function () {
+    Route::get('/{token}', [\App\Http\Controllers\Public\DeliveryTrackingController::class, 'show'])
+        ->name('public');
+    Route::get('/{token}/live', [\App\Http\Controllers\Public\DeliveryTrackingController::class, 'live'])
+        ->name('live');
+});
+/*
+|--------------------------------------------------------------------------
+| Geocoding API (Internal)
+|--------------------------------------------------------------------------
+| نستخدم throttle لمنع تجاوز حد Nominatim (1 req/sec)
+| 20 طلب في الدقيقة كافٍ للتجربة العادية
+*/
+Route::middleware(['auth', 'throttle:20,1'])
+    ->prefix('api/geo')
+    ->name('api.geo.')
+    ->group(function () {
+        Route::get('/geocode', [\App\Http\Controllers\Api\GeocodingController::class, 'geocode'])
+            ->name('geocode');
+
+        Route::get('/reverse', [\App\Http\Controllers\Api\GeocodingController::class, 'reverse'])
+            ->name('reverse');
+    });
+
+<?php
+
+namespace App\Services;
+
+use App\Models\Cart;
+use App\Models\CartItem;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Session;
+
+class CartService
+{
+    public function __construct(
+        protected PromotionEngine $promotionEngine,
+        protected SettingsService $settingsService
+    ) {}
+
+    /**
+     * الحصول على سلة المستخدم الحالي.
+     */
+    public function getCart(): Cart
+    {
+        // العملة الافتراضية من الإعدادات
+        $defaultCurrency = $this->settingsService->get('general', 'default_currency', 'SAR');
+
+        if (Auth::check()) {
+            $cart = Cart::firstOrCreate(
+                ['user_id' => Auth::id()],
+                ['currency' => $defaultCurrency]
+            );
+        } else {
+            // التحقق من السماح بالدفع كزائر
+            $guestCheckout = $this->settingsService->get('store', 'guest_checkout', true);
+            if (!$guestCheckout) {
+                throw new \Exception('يجب تسجيل الدخول لإتمام عملية الشراء');
+            }
+
+            $sessionId = Session::getId();
+            session(['cart_session_id' => $sessionId]);
+
+            // حذف السلات القديمة للزوار حسب الإعداد
+            $this->cleanupExpiredGuestCarts($sessionId);
+
+            $cart = Cart::firstOrCreate(
+                ['session_id' => $sessionId],
+                ['currency' => $defaultCurrency]
+            );
+        }
+
+        return $cart;
+    }
+
+    /**
+     * حذف سلات الزوار المنتهية.
+     */
+    protected function cleanupExpiredGuestCarts(string $currentSessionId): void
+    {
+        $expiryHours = $this->settingsService->get('store', 'cart_expiry_hours', 24);
+
+        Cart::whereNull('user_id')
+            ->where('session_id', '!=', $currentSessionId)
+            ->where('updated_at', '<', now()->subHours($expiryHours))
+            ->delete();
+    }
+
+    /**
+     * إضافة منتج للسلة مع ضمان وجود variant_id.
+     */
+    public function addItem(Product $product, ?ProductVariant $variant, int $quantity = 1): Cart
+    {
+        $cart = $this->getCart();
+
+        // إذا لم يمرر variant، نجلب أول متغير نشط للمنتج
+        if (!$variant && $product->has_variants) {
+            $variant = $product->variants()->where('is_active', true)->first();
+        }
+
+        DB::transaction(function () use ($cart, $product, $variant, $quantity) {
+            $price = $variant ? $variant->price : $product->price;
+            $availableQuantity = $variant ? $variant->quantity : ($product->variants->first()?->quantity ?? 0);
+
+            if ($quantity > $availableQuantity) {
+                throw new \Exception("الكمية المطلوبة غير متوفرة. المتاح: {$availableQuantity}");
+            }
+
+            // التحقق من الحد الأقصى للكمية للمنتج
+            $maxOrderQuantity = $product->max_order_quantity ?? null;
+            $variantId = $variant?->id;
+
+            // ✅ البحث عن أي سجل (حتى المحذوف soft delete)
+            $existingItem = $cart->items()
+                ->withTrashed()
+                ->where('product_id', $product->id)
+                ->where('variant_id', $variantId)
+                ->first();
+
+            if ($existingItem) {
+                // ✅ إذا كان محذوفاً → أعد إحياءه وحدّث بياناته بالكامل
+                if ($existingItem->trashed()) {
+                    $existingItem->restore();
+                    $existingItem->update([
+                        'saved_for_later' => false,
+                        'is_available' => true,
+                        'availability_message' => null,
+                        'quantity' => $quantity,
+                        'unit_price' => $price,
+                        'compare_at_price' => $product->compare_at_price,
+                        'total_price' => $price * $quantity,
+                        'tax_rate' => $product->tax_rate ?? 0,
+                        'tax_amount' => ($price * $quantity * ($product->tax_rate ?? 0)) / 100,
+                        'product_name' => $product->name,
+                        'product_image' => $variant?->image_url ?? $product->primary_image_url,
+                        'variant_details' => $variant ? $variant->optionValues->pluck('value', 'option.name') : null,
+                        'sku' => $variant?->sku ?? $product->sku,
+                        'vendor_id' => $product->vendor_id,
+                    ]);
+                } else {
+                    // ✅ موجود ونشط → زد الكمية
+                    $newQuantity = $existingItem->quantity + $quantity;
+
+                    if ($maxOrderQuantity && $newQuantity > $maxOrderQuantity) {
+                        throw new \Exception("الحد الأقصى لكمية هذا المنتج هو {$maxOrderQuantity}");
+                    }
+
+                    $existingItem->updateQuantity($newQuantity);
+                }
+            } else {
+                // ✅ سجل جديد تماماً
+                CartItem::create([
+                    'cart_id' => $cart->id,
+                    'product_id' => $product->id,
+                    'variant_id' => $variantId,
+                    'vendor_id' => $product->vendor_id,
+                    'product_name' => $product->name,
+                    'product_image' => $variant?->image_url ?? $product->primary_image_url,
+                    'variant_details' => $variant ? $variant->optionValues->pluck('value', 'option.name') : null,
+                    'sku' => $variant?->sku ?? $product->sku,
+                    'unit_price' => $price,
+                    'compare_at_price' => $product->compare_at_price,
+                    'total_price' => $price * $quantity,
+                    'quantity' => $quantity,
+                    'tax_rate' => $product->tax_rate ?? 0,
+                    'tax_amount' => ($price * $quantity * ($product->tax_rate ?? 0)) / 100,
+                ]);
+            }
+
+            $cart->updateTotals();
+
+            // التحقق من الحد الأقصى للطلب
+            $this->validateMaxOrderAmount($cart);
+        });
+
+        return $cart->fresh(['items']);
+    }
+
+    /**
+     * التحقق من الحد الأقصى لقيمة الطلب.
+     */
+    protected function validateMaxOrderAmount(Cart $cart): void
+    {
+        $maxOrderAmount = $this->settingsService->get('store', 'max_order_amount', null);
+
+        if ($maxOrderAmount && $cart->subtotal > $maxOrderAmount) {
+            throw new \Exception("الحد الأقصى لقيمة الطلب هو {$maxOrderAmount} ريال");
+        }
+    }
+
+    /**
+     * التحقق من الحد الأدنى للطلب.
+     */
+    public function validateMinOrderAmount(Cart $cart): void
+    {
+        $minOrderAmount = $this->settingsService->get('store', 'min_order_amount', 0);
+
+        if ($cart->subtotal < $minOrderAmount) {
+            throw new \Exception("الحد الأدنى لقيمة الطلب هو {$minOrderAmount} ريال");
+        }
+    }
+
+    /**
+     * التحقق من صحة عناصر السلة وتحديث الأسعار والكميات.
+     */
+    public function validateCart(Cart $cart): array
+    {
+        $messages = [];
+
+        foreach ($cart->items as $item) {
+            $product = $item->product;
+            $variant = $item->variant;
+
+            if (!$product || $product->status !== 'active') {
+                $item->delete();
+                $messages[] = "تمت إزالة {$item->product_name} لأنه لم يعد متاحًا.";
+                continue;
+            }
+
+            $currentPrice = $variant ? $variant->price : $product->price;
+            $currentStock = $variant
+                ? $variant->quantity
+                : ($product->variants->first()?->quantity ?? 0);
+
+            if ($item->unit_price != $currentPrice) {
+                $item->update([
+                    'unit_price' => $currentPrice,
+                    'compare_at_price' => $product->compare_at_price,
+                ]);
+                $messages[] = "تم تحديث سعر {$item->product_name} إلى {$currentPrice} ريال.";
+            }
+
+            if ($currentStock <= 0) {
+                $item->delete();
+                $messages[] = "تمت إزالة {$item->product_name} لأنه غير متوفر حاليًا.";
+                continue;
+            }
+
+            if ($item->quantity > $currentStock) {
+                $item->updateQuantity($currentStock);
+                $messages[] = "تم تخفيض كمية {$item->product_name} إلى {$currentStock} (الحد الأقصى المتاح).";
+            }
+
+            $item->update([
+                'is_available' => $currentStock > 0,
+                'availability_message' => $currentStock > 0 ? 'متوفر' : 'غير متوفر',
+            ]);
+        }
+
+        $cart->updateTotals();
+
+        return $messages;
+    }
+
+    /**
+     * تطبيق كوبون على السلة.
+     */
+  /**
+ * ✅ تطبيق كوبون على السلة (مع رسائل خطأ محسّنة)
+ */
+
+
+    /**
+     * إزالة الكوبون من السلة.
+     */
+   /**
+ * ✅ إزالة الكوبون
+ */
+public function removeCoupon(): Cart
+{
+    $cart = $this->getCart();
+
+    $cart->update([
+        'applied_coupon_code' => null,
+    ]);
+
+    // ✅ إعادة الحساب بدون كوبون
+    $cart = $this->recalculateWithPromotions();
+
+    // ✅ مسح خصومات الكوبون من session
+    $this->clearVendorDiscounts();
+    $this->recalculateWithPromotions(); // ← إعادة الحساب مرة أخرى لضبط الخصومات
+
+    return $cart;
+}
+
+    /**
+     * إعادة حساب السلة مع العروض التلقائية.
+     */
+   // app/Services/CartService.php
+
+/**
+ * ✅ إعادة حساب السلة مع العروض (Hybrid + Vendor Scoping)
+ *
+ * - يحسب الخصومات مع تقييد كل عرض ببائعه
+ * - يحفظ توزيع الخصم على البائعين في session
+ */
+/**
+ * ✅ إعادة حساب السلة مع العروض (Hybrid + Vendor Scoping)
+ *
+ * @param bool $throwOnCouponFailure هل نرمي استثناء عند فشل الكوبون؟ (يُستخدم عند التطبيق اليدوي)
+ */
+public function recalculateWithPromotions(bool $throwOnCouponFailure = false): Cart
+{
+    $cart = $this->getCart();
+
+    // ✅ تحميل العلاقات اللازمة
+    $cart->load(['items.product', 'items.variant', 'items.vendor', 'shippingEstimates']);
+
+    if ($cart->items->isEmpty()) {
+        $this->clearVendorDiscounts();
+        $cart->update(['discount_total' => 0, 'applied_coupon_code' => null]);
+        $cart->updateTotals();
+        return $cart->fresh(['items']);
+    }
+
+    $customer   = auth()->user()?->customer;
+    $couponCode = $cart->applied_coupon_code;
+
+    // ═══════════════════════════════════════════════════════════
+    // ✅ 1) حساب العروض عبر PromotionEngine
+    // ═══════════════════════════════════════════════════════════
+    try {
+        $result = $this->promotionEngine->calculate($cart, $couponCode, $customer);
+    } catch (\App\Exceptions\PromotionException $e) {
+        // ✅ إذا كان الكوبون غير صالح
+        if ($couponCode) {
+            \Log::info("⚠️ [CartService] فشل تطبيق الكوبون", [
+                'coupon' => $couponCode,
+                'reason' => $e->getMessage(),
+            ]);
+
+            $cart->update(['applied_coupon_code' => null]);
+            $this->clearVendorDiscounts();
+
+            // ✅ التعديل الجوهري: إذا كان الطلب من دالة applyCoupon نرمي الخطأ للمستخدم
+            if ($throwOnCouponFailure) {
+                throw $e; 
+            }
+
+            // ⏭️ إعادة الحساب بدون كوبون (للحالات التلقائية كتحديث الكمية)
+            $result = $this->promotionEngine->calculate($cart, null, $customer);
+        } else {
+            throw $e;
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // ✅ 2) توزيع الخصومات حسب البائع
+    // ═══════════════════════════════════════════════════════════
+    $vendorDiscounts = $this->distributeDiscountsByVendor(
+        $result['auto_promotions'] ?? [],
+        $result['coupon'] ?? null,
+        $cart
+    );
+
+    // ═══════════════════════════════════════════════════════════
+    // ✅ 3) حفظ التوزيع في Session
+    // ═══════════════════════════════════════════════════════════
+    session()->put('cart_vendor_discounts', $vendorDiscounts);
+    session()->put('cart_total_discount', $result['total_discount']);
+    session()->put('cart_applied_promotions', [
+        'auto'   => collect($result['auto_promotions'] ?? [])->map(fn($p) => [
+            'id'        => $p['promotion']->id,
+            'name'      => $p['promotion']->name,
+            'discount'  => $p['discount'],
+            'vendor_id' => $p['vendor_id'] ?? null,
+        ])->toArray(),
+        'coupon' => $result['coupon'] ? [
+            'id'        => $result['coupon']['promotion']->id,
+            'name'      => $result['coupon']['promotion']->name,
+            'code'      => $result['coupon']['promotion']->code,
+            'discount'  => $result['coupon']['discount'],
+            'vendor_id' => $result['coupon']['vendor_id'] ?? null,
+        ] : null,
+    ]);
+
+    // ═══════════════════════════════════════════════════════════
+    // ✅ 4) تحديث السلة
+    // ═══════════════════════════════════════════════════════════
+    $cart->update([
+        'discount_total' => $result['total_discount'],
+    ]);
+
+    $cart->updateTotals();
+
+    return $cart->fresh(['items']);
+}
+
+/**
+ * ✅ تطبيق كوبون على السلة (مع رسائل خطأ دقيقة)
+ */
+public function applyCoupon(string $couponCode): Cart
+{
+    $cart = $this->getCart();
+    $cart->load(['items.product', 'items.variant', 'items.vendor', 'shippingEstimates']);
+
+    if ($cart->items->isEmpty()) {
+        throw new \Exception('السلة فارغة — أضف منتجات أولاً');
+    }
+
+    // ✅ حذف الكوبون السابق مؤقتاً
+    $previousCode = $cart->applied_coupon_code;
+    $cart->update(['applied_coupon_code' => null]);
+
+    try {
+        // ✅ تعيين الكوبون الجديد
+        $cart->update(['applied_coupon_code' => strtoupper(trim($couponCode))]);
+
+        // ✅ التعديل الجوهري: نمرر true لكي يتم رمي سبب الفشل الحقيقي
+        $cart = $this->recalculateWithPromotions(true);
+
+        // ✅ تحقق من أن الكوبون طُبِّق فعلاً (طبقة أمان إضافية)
+        $applied = $this->getAppliedPromotions();
+        if (empty($applied['coupon'])) {
+            $cart->update(['applied_coupon_code' => $previousCode]);
+            $this->recalculateWithPromotions(false);
+            throw new \Exception('الكوبون صالح لكن لا ينطبق على منتجاتك الحالية');
+        }
+
+        return $cart;
+
+    } catch (\App\Exceptions\PromotionException $e) {
+        // ✅ استرجاع الكوبون السابق عند الفشل
+        $cart->update(['applied_coupon_code' => $previousCode]);
+        $this->recalculateWithPromotions(false);
+
+        // ✅ إعادة رمي الاستثناء برسالته الأصلية (مثل: "الحد الأدنى للطلب 5000 ر.س")
+        throw $e;
+
+    } catch (\Throwable $e) {
+        $cart->update(['applied_coupon_code' => $previousCode]);
+        $this->recalculateWithPromotions(false);
+        throw $e;
+    }
+}
+
+/**
+ * ✅ توزيع الخصومات حسب البائع
+ *
+ * @return array<int|string, float>  [vendor_id => discount_amount]
+ */
+protected function distributeDiscountsByVendor(
+    array $autoPromotions,
+    ?array $coupon,
+    Cart $cart
+): array {
+    $vendorDiscounts = [];
+
+    // ═══════════════════════════════════════════════════════════
+    // 1) العروض التلقائية
+    // ═══════════════════════════════════════════════════════════
+    foreach ($autoPromotions as $applied) {
+        $vendorId = $applied['vendor_id'] ?? 'platform';
+        $vendorDiscounts[$vendorId] = ($vendorDiscounts[$vendorId] ?? 0) + $applied['discount'];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 2) الكوبون
+    // ═══════════════════════════════════════════════════════════
+    if ($coupon && !empty($coupon['discount'])) {
+        $vendorId = $coupon['vendor_id'] ?? 'platform';
+        $vendorDiscounts[$vendorId] = ($vendorDiscounts[$vendorId] ?? 0) + $coupon['discount'];
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 3) التوزيع على "المنصة" (عروض بدون vendor_id)
+    //    نوزعها على البائعين بنسبة مجموع كل بائع
+    // ═══════════════════════════════════════════════════════════
+    if (isset($vendorDiscounts['platform'])) {
+        $platformDiscount = $vendorDiscounts['platform'];
+        unset($vendorDiscounts['platform']);
+
+        if ($cart->subtotal > 0) {
+            $vendorGroups = $cart->items->groupBy('vendor_id');
+
+            foreach ($vendorGroups as $vendorId => $items) {
+                $vendorSubtotal = $items->sum('total_price');
+                $ratio = $vendorSubtotal / $cart->subtotal;
+                $vendorShare = round($platformDiscount * $ratio, 2);
+
+                $vendorDiscounts[$vendorId] = ($vendorDiscounts[$vendorId] ?? 0) + $vendorShare;
+            }
+        }
+    }
+
+    // ✅ التقريب النهائي
+    return array_map(fn($v) => round($v, 2), $vendorDiscounts);
+}
+
+/**
+ * ✅ الحصول على خصومات البائعين (للاستخدام في OrderService)
+ */
+public function getVendorDiscounts(): array
+{
+    return session('cart_vendor_discounts', []);
+}
+
+/**
+ * ✅ مسح خصومات البائعين
+ */
+public function clearVendorDiscounts(): void
+{
+    session()->forget([
+        'cart_vendor_discounts',
+        'cart_total_discount',
+        'cart_applied_promotions',
+    ]);
+}
+
+/**
+ * ✅ الحصول على العروض المطبقة (للعرض في الـ UI)
+ */
+public function getAppliedPromotions(): array
+{
+    return session('cart_applied_promotions', ['auto' => [], 'coupon' => null]);
+}
+
+    /**
+     * تحديث كمية عنصر.
+     */
+    public function updateQuantity(CartItem $cartItem, int $quantity): Cart
+    {
+        $cart = $cartItem->cart;
+
+        if ($quantity <= 0) {
+            $this->removeItem($cartItem);
+            return $cart;
+        }
+
+        // التحقق من الحد الأقصى للكمية
+        $maxOrderQuantity = $cartItem->product->max_order_quantity ?? null;
+        if ($maxOrderQuantity && $quantity > $maxOrderQuantity) {
+            throw new \Exception("الحد الأقصى لكمية هذا المنتج هو {$maxOrderQuantity}");
+        }
+
+        $cartItem->updateQuantity($quantity);
+        $cart->updateTotals();
+
+        // التحقق من الحد الأقصى للطلب
+        $this->validateMaxOrderAmount($cart);
+
+        return $cart;
+    }
+
+    /**
+     * إزالة عنصر.
+     */
+    public function removeItem(CartItem $cartItem): Cart
+    {
+        $cart = $cartItem->cart;
+        $cartItem->delete();
+        $cart->updateTotals();
+
+        return $cart;
+    }
+
+    /**
+     * تفريغ السلة.
+     */
+    public function clearCart(Cart $cart): void
+    {
+        $cart->clear();
+    }
+
+    /**
+     * دمج سلة الزائر مع سلة المستخدم.
+     */
+    public function mergeGuestCart(string $sessionId, int $userId): void
+    {
+        $guestCart = Cart::where('session_id', $sessionId)->first();
+        $defaultCurrency = $this->settingsService->get('general', 'default_currency', 'SAR');
+        $userCart = Cart::firstOrCreate(
+            ['user_id' => $userId],
+            ['currency' => $defaultCurrency]
+        );
+
+        if (!$guestCart || $guestCart->id === $userCart->id) {
+            return;
+        }
+
+        DB::transaction(function () use ($guestCart, $userCart) {
+            foreach ($guestCart->items as $guestItem) {
+                // ✅ ابحث عن أي سجل (حتى المحذوف soft)
+                $existingItem = $userCart->items()
+                    ->withTrashed()
+                    ->where('product_id', $guestItem->product_id)
+                    ->where('variant_id', $guestItem->variant_id)
+                    ->first();
+
+                if ($existingItem) {
+                    // ✅ إذا كان محذوفاً → أعد إحياءه
+                    if ($existingItem->trashed()) {
+                        $existingItem->restore();
+                        $existingItem->update([
+                            'saved_for_later' => false,
+                            'is_available' => true,
+                            'quantity' => $guestItem->quantity,
+                            'total_price' => $existingItem->unit_price * $guestItem->quantity,
+                            'tax_amount' => ($existingItem->unit_price * $guestItem->quantity * $existingItem->tax_rate) / 100,
+                        ]);
+                    } else {
+                        $newQuantity = $existingItem->quantity + $guestItem->quantity;
+                        $maxQuantity = $existingItem->product->max_order_quantity ?? 99;
+                        if ($newQuantity > $maxQuantity) {
+                            $newQuantity = $maxQuantity;
+                        }
+                        $existingItem->updateQuantity($newQuantity);
+                    }
+                } else {
+                    $guestItem->cart_id = $userCart->id;
+                    $guestItem->save();
+                }
+            }
+
+            $guestCart->delete();
+            $userCart->updateTotals();
+
+            // التحقق من الحد الأقصى للطلب بعد الدمج
+            $this->validateMaxOrderAmount($userCart);
+        });
+    }
+}

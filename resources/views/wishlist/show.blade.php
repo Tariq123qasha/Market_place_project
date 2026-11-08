@@ -5,7 +5,9 @@
 <div class="bg-slate-50/70 min-h-screen">
     <div class="max-w-[90rem] mx-auto px-3 sm:px-5 md:px-6 lg:px-8 py-4 sm:py-6 md:py-8 lg:py-10 space-y-4 sm:space-y-6">
 
-        {{-- Hero --}}
+        {{-- ═══════════════════════════════════════════════════════════ --}}
+        {{-- 🎨 Hero                                                      --}}
+        {{-- ═══════════════════════════════════════════════════════════ --}}
         <div class="relative overflow-hidden rounded-2xl md:rounded-3xl bg-gradient-to-br from-slate-900 via-rose-950 to-slate-900 shadow-xl shadow-rose-950/10 p-5 sm:p-6">
             <div class="absolute -top-24 -end-24 w-72 h-72 bg-rose-500/20 rounded-full blur-3xl"></div>
             <div class="absolute -bottom-24 -start-24 w-72 h-72 bg-pink-500/15 rounded-full blur-3xl"></div>
@@ -23,7 +25,8 @@
                         <div class="min-w-0 flex-1">
                             <h1 class="text-base sm:text-lg md:text-xl font-bold text-white tracking-tight truncate">{{ $wishlist->name }}</h1>
                             <div class="flex items-center gap-2 mt-1 text-[10px] sm:text-xs text-rose-200 flex-wrap">
-                                <span class="tabular-nums">{{ $items->total() }} منتج</span>
+                                {{-- ✅ عداد حيّ — يُحدَّث عند الحذف --}}
+                                <span class="tabular-nums" data-wishlist-items-total>{{ $items->total() }} منتج</span>
                                 @if($wishlist->is_public)
                                 <span class="opacity-50">•</span>
                                 <span class="inline-flex items-center gap-1">
@@ -43,6 +46,7 @@
                         </a>
 
                         @if(!$wishlist->is_default)
+                        {{-- ⚠️ حذف القائمة كاملة — تقليدي (لأنه يوجّه لـ index) --}}
                         <form action="{{ route('wishlist.destroy', $wishlist) }}" method="POST"
                               onsubmit="return confirm('حذف هذه القائمة؟')" class="inline-flex">
                             @csrf @method('DELETE')
@@ -58,11 +62,16 @@
             </div>
         </div>
 
-        {{-- Items Grid --}}
-        @if($items->count() > 0)
-        <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4">
+        {{-- ═══════════════════════════════════════════════════════════ --}}
+        {{-- 📦 Items Grid                                                --}}
+        {{-- ═══════════════════════════════════════════════════════════ --}}
+        <div id="wishlistItemsGrid"
+             class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-4 {{ $items->count() > 0 ? '' : 'hidden' }}">
+
             @foreach($items as $item)
-            <div class="group bg-white rounded-2xl border border-slate-200/70 shadow-sm hover:shadow-lg hover:border-rose-200 hover:-translate-y-0.5 transition-all duration-300 overflow-hidden">
+            {{-- ✅ data-live-remove-row — LiveBadges سيزيل هذا الـ div بعد الحذف --}}
+            <div data-live-remove-row
+                 class="group bg-white rounded-2xl border border-slate-200/70 shadow-sm hover:shadow-lg hover:border-rose-200 hover:-translate-y-0.5 transition-all duration-300 overflow-hidden">
 
                 <a href="{{ route('products.show', $item->product) }}" class="block">
                     <div class="aspect-square bg-slate-100 overflow-hidden">
@@ -83,23 +92,32 @@
                             <span class="text-[10px] text-slate-500 font-bold">ر.س</span>
                         </span>
 
-                        <form action="{{ route('wishlist.remove', $item) }}" method="POST" class="inline-flex">
-                            @csrf @method('DELETE')
-                            <button type="submit" aria-label="إزالة من القائمة"
-                                    class="w-9 h-9 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100 hover:border-rose-200 flex items-center justify-center active:scale-95 transition-all">
-                                <i class="fas fa-trash text-[10px]"></i>
-                            </button>
-                        </form>
+                        {{-- ✅ زر الحذف AJAX — LiveBadges يعالجه تلقائياً --}}
+                        <button type="button"
+                                data-live-remove="{{ route('wishlist.remove', $item) }}"
+                                data-confirm="هل تريد إزالة هذا المنتج من المفضلة؟"
+                                aria-label="إزالة من القائمة"
+                                class="w-9 h-9 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-100 hover:border-rose-200 flex items-center justify-center active:scale-95 transition-all">
+                            <i class="fas fa-trash text-[10px]"></i>
+                        </button>
                     </div>
                 </div>
             </div>
             @endforeach
         </div>
 
-        <div class="mt-6">{{ $items->links() }}</div>
+        {{-- ═══════════════════════════════════════════════════════════ --}}
+        {{-- 📄 Pagination                                                --}}
+        {{-- ═══════════════════════════════════════════════════════════ --}}
+        @if($items->count() > 0)
+        <div id="wishlistPagination" class="mt-6">{{ $items->links() }}</div>
+        @endif
 
-        @else
-        <div class="bg-white rounded-2xl md:rounded-3xl border border-slate-200/70 shadow-sm p-8 sm:p-16 text-center">
+        {{-- ═══════════════════════════════════════════════════════════ --}}
+        {{-- 📭 Empty State — يظهر تلقائياً عند حذف آخر منتج              --}}
+        {{-- ═══════════════════════════════════════════════════════════ --}}
+        <div id="wishlistEmptyState"
+             class="{{ $items->count() > 0 ? 'hidden' : '' }} bg-white rounded-2xl md:rounded-3xl border border-slate-200/70 shadow-sm p-8 sm:p-16 text-center">
             <div class="w-20 h-20 mx-auto mb-4 bg-gradient-to-br from-rose-100 to-pink-100 rounded-2xl flex items-center justify-center">
                 <i class="fas fa-heart text-rose-400 text-3xl"></i>
             </div>
@@ -111,8 +129,92 @@
                 تصفح المنتجات
             </a>
         </div>
-        @endif
 
     </div>
 </div>
+
+{{-- ═══════════════════════════════════════════════════════════════ --}}
+{{-- 🔄 JS — مزامنة العداد + Empty State بعد حذف العناصر            --}}
+{{-- ═══════════════════════════════════════════════════════════════ --}}
+@push('scripts')
+<script>
+(function () {
+    'use strict';
+
+    const grid     = document.getElementById('wishlistItemsGrid');
+    const empty    = document.getElementById('wishlistEmptyState');
+    const paginate = document.getElementById('wishlistPagination');
+    const totalEl  = document.querySelector('[data-wishlist-items-total]');
+
+    if (!grid || !empty) return;
+
+    // ═══════════════════════════════════════════════════════════
+    // 🔢 استخراج العدد الحقيقي من نص العداد (احتياطاً)
+    // ═══════════════════════════════════════════════════════════
+    let currentTotal = parseInt(totalEl?.textContent) || 0;
+
+    /**
+     * مزامنة حالة الصفحة:
+     * - إظهار/إخفاء Grid
+     * - إظهار/إخفاء Empty State
+     * - إخفاء Pagination عند الحاجة
+     * - تحديث عداد Hero
+     */
+    function syncEmptyState() {
+        const remainingInGrid = grid.querySelectorAll('[data-live-remove-row]').length;
+
+        // ═══ إذا كانت الصفحة الحالية فارغة تماماً ═══
+        if (remainingInGrid === 0) {
+            grid.classList.add('hidden');
+            empty.classList.remove('hidden');
+            paginate?.classList.add('hidden');
+
+            // ✅ تصفير العداد في Hero
+            if (totalEl) {
+                currentTotal = 0;
+                totalEl.textContent = '0 منتج';
+            }
+        } else {
+            grid.classList.remove('hidden');
+            empty.classList.add('hidden');
+            paginate?.classList.remove('hidden');
+
+            // ✅ تحديث عداد Hero
+            if (totalEl) {
+                // نقص العدد الكلي بمقدار ما أُزيل
+                const removed = Math.max(0, (parseInt(totalEl.dataset.lastCount) || currentTotal) - remainingInGrid);
+                currentTotal = Math.max(0, currentTotal - removed);
+                totalEl.dataset.lastCount = remainingInGrid;
+                totalEl.textContent = currentTotal + ' منتج';
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 🔍 مراقبة إزالة البطاقات من قِبَل LiveBadges
+    // ═══════════════════════════════════════════════════════════
+    let lastGridCount = grid.querySelectorAll('[data-live-remove-row]').length;
+    if (totalEl) totalEl.dataset.lastCount = lastGridCount;
+
+    new MutationObserver(() => {
+        const newCount = grid.querySelectorAll('[data-live-remove-row]').length;
+
+        // ✅ إن أُزيل عنصر → نقص العداد بمقدار 1
+        if (newCount < lastGridCount && totalEl) {
+            const diff = lastGridCount - newCount;
+            currentTotal = Math.max(0, currentTotal - diff);
+            totalEl.textContent = currentTotal + ' منتج';
+            totalEl.dataset.lastCount = newCount;
+        }
+
+        lastGridCount = newCount;
+        syncEmptyState();
+    }).observe(grid, { childList: true });
+
+    // مزامنة أولية
+    syncEmptyState();
+})();
+</script>
+@endpush
+
 @endsection

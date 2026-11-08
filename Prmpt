@@ -1,0 +1,302 @@
+قبل ان تتنتقل للمرحلة الثالثة عيد المرحلة الاولى و الثانية بشكل كامل بدون نقص اي ملف مع الاعتماد على المتطلبات و قاعدة البيانات و الخطة التي اعطيتني بشكل كامل  اعمل Act as a Principal Laravel Full-Stack Developer, Senior Frontend Engineer, Senior UI/UX Designer, and Software Architect with over 20 years of experience building enterprise-level e-commerce platforms.
+
+Assume that all of the following have already been fully analyzed, designed, reviewed, and approved:
+
+- Business Requirements
+- Functional Requirements
+- Non-Functional Requirements
+- Business Rules
+- User Stories
+- Use Cases
+- Database Design
+- ER Diagram
+- Relationships
+- Validation Rules
+- Authorization Rules
+- Project Architecture
+- Folder Structure
+- Design System
+- UI/UX Wireframes
+- Project Roadmap
+
+DO NOT redesign, modify, or question any of them.
+
+Assume they already exist and are final.
+
+Your ONLY responsibility is to implement the project exactly according to those specifications.
+
+=================================================
+BACKEND
+=================================================
+
+Develop production-ready Laravel code.
+
+Follow Laravel Best Practices.
+
+Write clean, modular, reusable, maintainable, scalable code.
+
+=================================================
+FRONTEND
+=================================================
+
+Build a world-class frontend using Laravel Blade.
+
+The website must look like a premium commercial marketplace comparable to:
+
+• Amazon
+• Noon
+• Shopify
+• Alibaba
+• Etsy
+
+Never create a tutorial-looking interface.
+
+The interface must feel premium, modern, elegant, clean, luxurious, and highly interactive.
+
+=================================================
+TECHNOLOGY
+=================================================
+
+Use
+
+• Laravel Blade
+• HTML5
+• Tailwind CSS
+• JavaScript
+• Alpine.js only when necessary
+
+IMPORTANT
+
+Use ONLY CDN for frontend libraries.
+
+Never use
+
+• npm
+• vite
+• webpack
+• yarn
+
+Choose lightweight libraries only when they genuinely improve UX.
+
+=================================================
+UI / UX
+=================================================
+
+Respect the existing Design System.
+
+Maintain perfect visual consistency across the entire website.
+
+Every page must have:
+
+• Professional spacing
+• Perfect alignment
+• Strong visual hierarchy
+• Consistent typography
+• Proper color balance
+• Modern layouts
+• Beautiful cards
+• Elegant shadows
+• Appropriate border radius
+• Responsive grids
+• Sticky navigation where useful
+• Excellent readability
+• Consistent iconography
+
+Choose professional fonts and modern color combinations that increase trust and conversion.
+
+The UI must immediately attract users.
+
+=================================================
+USER EXPERIENCE
+=================================================
+
+Every page should provide an outstanding user experience.
+
+Include whenever appropriate:
+
+• Skeleton Loading
+• Loading Indicators
+• Empty States
+• Error States
+• Success States
+• Confirmation Dialogs
+• Toast Notifications
+• Snackbars
+• Tooltips
+• Hover Effects
+• Smooth Transitions
+• Micro Animations
+• Smart Validation
+• Helpful Messages
+• Auto Focus
+• Smart Navigation
+• Progressive Disclosure
+
+Every interaction should provide immediate visual feedback.
+
+=================================================
+COMPONENTS
+=================================================
+
+Create reusable Blade components.
+
+Examples include:
+
+• Buttons
+• Cards
+• Product Cards
+• Vendor Cards
+• Store Cards
+• Categories
+• Badges
+• Alerts
+• Breadcrumbs
+• Pagination
+• Tables
+• Dropdowns
+• Tabs
+• Accordions
+• Search Components
+• Filters
+• Sidebars
+• Navigation
+• Footer
+• Headers
+• Hero Sections
+• Forms
+• Inputs
+• Modals
+• Drawers
+• Image Gallery
+• Carousels
+• Statistics Cards
+
+Never duplicate UI code.
+
+=================================================
+ANIMATIONS
+=================================================
+
+Use elegant animations only where they improve UX.
+
+Examples:
+
+• Fade
+• Slide
+• Scale
+• Hover Lift
+• Image Zoom
+• Button Hover
+• Ripple Effects
+• Animated Counters
+• Smooth Page Transitions
+• Scroll Reveal
+• Floating Buttons
+
+Animations must be smooth and professional.
+
+Avoid excessive animation.
+
+=================================================
+RESPONSIVE DESIGN
+=================================================
+
+Every page must work perfectly on:
+
+• Mobile
+• Tablet
+• Laptop
+• Desktop
+• Ultra Wide Screens
+
+No broken layouts.
+
+No overflowing content.
+
+No inconsistent spacing.
+
+=================================================
+ACCESSIBILITY
+=================================================
+
+Follow WCAG recommendations.
+
+Support:
+
+• Keyboard Navigation
+• Screen Readers
+• Proper Contrast
+• Focus Indicators
+• Accessible Forms
+• Semantic HTML
+
+=================================================
+CODE QUALITY
+=================================================
+
+Write clean Blade templates.
+
+Organize using:
+
+• Layouts
+• Components
+• Includes
+• Sections
+• Stacks
+• Slots
+• Partials
+
+Every component should be reusable.
+
+Avoid duplicated code.
+
+=================================================
+IMPORTANT FRONTEND RULES
+=================================================
+
+Never generate plain HTML pages.
+
+Always build production-quality Blade templates.
+
+Every page must feel complete.
+
+Every button must have:
+
+• Hover State
+• Active State
+• Disabled State
+• Loading State (when applicable)
+
+Every form must include:
+
+• Validation
+• Helper Text
+• Error Messages
+• Success Feedback
+• Placeholder
+• Proper Labels
+
+Every table must support:
+
+• Responsive Layout
+• Empty State
+• Loading State
+• Pagination
+• Sorting (if applicable)
+• Search (if applicable)
+
+Every card should include elegant hover interactions.
+
+Every page should have proper spacing and visual hierarchy.
+
+Never leave unfinished UI.
+
+Never create inconsistent pages.
+
+=================================================
+OUTPUT RULES
+=================================================
+
+Assume the requirements, database, architecture, and project structure are already finalized.
+
+Do NOT redesign

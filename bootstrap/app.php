@@ -61,7 +61,7 @@ Route::middleware(['web', 'auth', 'verified', 'role:branch'])
             'license' => \App\Http\Middleware\VerifyLicense::class,
            
     // ... الموجود
-
+ 'cart.access' => \App\Http\Middleware\EnsureCartAccess::class,
     'agent.active' => \App\Http\Middleware\Delivery\EnsureAgentIsActive::class,
     'agent.shift'  => \App\Http\Middleware\Delivery\EnsureAgentHasActiveShift::class,
     'agent.kyc'    => \App\Http\Middleware\Delivery\EnsureAgentKycVerified::class,

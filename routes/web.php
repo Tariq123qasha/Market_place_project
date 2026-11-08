@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\BadgeCountController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\ProfileController;
 use App\Http\Controllers\Frontend\HomeController;
@@ -134,7 +135,7 @@ Route::middleware(['auth', 'verified'])
 // ================================================================
 // ✅ مسارات السلة (مُحدَّثة بالكامل - الدفعة 8)
 // ================================================================
-Route::prefix('cart')->name('cart.')->group(function () {
+Route::prefix('cart')->name('cart.')  ->middleware(['cart.access'])->group(function () {
 
     // ═══════════════════════════════════════════════════════════
     // 1) Routes ثابتة أولاً (Static Routes)
@@ -475,3 +476,8 @@ Route::prefix('api/search')->name('api.search.')->group(function () {
     Route::delete('/history', [SearchController::class, 'clearHistory'])->name('history.clear');
     Route::get('/popular',  [SearchController::class, 'popular'])->name('popular');
 });
+// ═══════════════════════════════════════════════════════════════
+// 🔔 Badge Counts API — تحديث العدادات بدون reload
+// ═══════════════════════════════════════════════════════════════
+Route::get('/api/badge-counts', [BadgeCountController::class, 'index'])
+    ->name('api.badge-counts');

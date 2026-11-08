@@ -47,18 +47,17 @@
             @if($isCart)
             <span class="absolute top-0 start-1/2 -translate-x-1/2 rtl:translate-x-1/2 w-8 h-0.5 rounded-full bg-gradient-to-r from-indigo-500 to-purple-500"></span>
             @endif
-            <span class="relative inline-flex">
-                <i class="fas fa-shopping-cart text-lg"></i>
-                @if($cartCount > 0)
-                <span class="absolute -top-2 -end-2.5 min-w-[18px] h-[18px] px-1
-                             bg-gradient-to-br from-indigo-500 to-purple-600
-                             text-white text-[9px] font-bold leading-none rounded-full
-                             ring-2 ring-white flex items-center justify-center tabular-nums">
-                    {{ $cartCount > 99 ? '99+' : $cartCount }}
-                </span>
-                @endif
-            </span>
-            <span class="text-[10px] font-bold">السلة</span>
+         <span class="relative inline-flex">
+    <i class="fas fa-shopping-cart text-lg"></i>
+    <span data-cart-count
+          class="absolute -top-2 -end-2.5 min-w-[18px] h-[18px] px-1
+                 bg-gradient-to-br from-indigo-500 to-purple-600
+                 text-white text-[9px] font-bold leading-none rounded-full
+                 ring-2 ring-white flex items-center justify-center tabular-nums
+                 {{ $cartCount > 0 ? '' : 'hidden' }}">
+        {{ $cartCount > 99 ? '99+' : $cartCount }}
+    </span>
+</span>
         </a>
 
         {{-- المفضلة --}}
@@ -71,12 +70,10 @@
             <span class="relative inline-flex">
                 <i class="{{ $isWishlist ? 'fas fa-heart' : 'far fa-heart' }} text-lg"></i>
                 @if($wishlistCount > 0)
-                <span class="absolute -top-2 -end-2.5 min-w-[18px] h-[18px] px-1
-                             bg-gradient-to-br from-rose-500 to-pink-600
-                             text-white text-[9px] font-bold leading-none rounded-full
-                             ring-2 ring-white flex items-center justify-center tabular-nums">
-                    {{ $wishlistCount > 99 ? '99+' : $wishlistCount }}
-                </span>
+        <span data-wishlist-count
+      class="absolute -top-2 -end-2.5 min-w-[18px] h-[18px] px-1 bg-gradient-to-br from-rose-500 to-pink-600 text-white text-[9px] font-bold leading-none rounded-full ring-2 ring-white flex items-center justify-center tabular-nums {{ $wishlistCount > 0 ? '' : 'hidden' }}">
+    {{ $wishlistCount > 99 ? '99+' : $wishlistCount }}
+</span>
                 @endif
             </span>
             <span class="text-[10px] font-bold">المفضلة</span>

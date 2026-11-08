@@ -36,16 +36,6 @@ class NotificationService
 
     /**
      * إرسال إشعار لمستخدم مع احترام إعداداته
-     *
-     * @param  User        $user
-     * @param  string      $type        نوع الإشعار (مثل: delivery_status)
-     * @param  string      $title       العنوان
-     * @param  string|null $body        النص
-     * @param  array       $data        بيانات إضافية
-     * @param  string|null $actionUrl   رابط الإجراء
-     * @param  array|null  $forceChannels  إجبار قنوات محددة (يتجاوز الإعدادات)
-     * @param  bool        $important   إشعار مهم (يتجاوز Rate Limiting)
-     * @return array       نتائج الإرسال
      */
     public function send(
         User $user,
@@ -114,8 +104,6 @@ class NotificationService
 
     /**
      * إرسال لعدة مستخدمين دفعة واحدة (bulk)
-     *
-     * @param  \Illuminate\Support\Collection|array  $users
      */
     public function sendMany(
         $users,
@@ -235,7 +223,6 @@ class NotificationService
         }
 
         try {
-            // ✅ استخدام Notification Channel للتحكم الكامل
             Mail::send([], [], function ($message) use ($user, $title, $body, $actionUrl) {
                 $message->to($user->email, $user->full_name ?? null)
                         ->subject($title)
@@ -320,7 +307,6 @@ class NotificationService
             return 'skipped_outside_hours';
         }
 
-        // ✅ تحقق من وجود مزوّد SMS
         $provider = config('services.sms.driver');
 
         if (!$provider) {
@@ -333,10 +319,6 @@ class NotificationService
 
         try {
             // TODO: تكامل مع مزوّد SMS (Twilio, Unifonic, ...)
-            // مثال:
-            // $client = new \Twilio\Rest\Client(...);
-            // $client->messages->create($user->phone, ['from' => ..., 'body' => $body]);
-
             Log::info('SMS notification (placeholder)', [
                 'user_id'  => $user->id,
                 'phone'    => $user->phone,
@@ -361,7 +343,6 @@ class NotificationService
 
     protected function sendPush(User $user, string $title, ?string $body, array $data): string
     {
-        // ═══ جلب أجهزة المستخدم ═══
         $tokens = \DB::table('push_subscriptions')
             ->where('user_id', $user->id)
             ->where('is_active', true)
@@ -383,10 +364,6 @@ class NotificationService
 
         try {
             // TODO: تكامل مع FCM / APNs
-            // مثال: Firebase Cloud Messaging
-            // $messaging = app('firebase.messaging');
-            // $messaging->sendMulticast($message, $tokens->toArray());
-
             Log::info('Push notification (placeholder)', [
                 'user_id'  => $user->id,
                 'devices'  => $tokens->count(),
@@ -405,46 +382,49 @@ class NotificationService
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // SETTINGS
+    // SETTINGS (✅ تم إصلاح المشكلة هنا)
     // ═══════════════════════════════════════════════════════════════
 
     /**
      * الحصول على إعدادات الإشعارات مع Cache
-     *
-     * ✅ تم تعديل النوع من (NotificationSetting|object) إلى (object)
-     *    لأن PHP 8.5 يرفض Union يحتوي class + object (تكرار زائد).
+     * ✅ إصلاح: تخزين مصفوفة (Array) بدلاً من كائن (Object) لتجنب خطأ __PHP_Incomplete_Class
      */
-   /**
- * الحصول على إعدادات الإشعارات مع Cache
- */
-protected function getSettings(User $user, string $type): object
-{
-    $cacheKey = "notif_settings:user:{$user->id}:type:{$type}";
+    protected function getSettings(User $user, string $type): array
+    {
+        // استخدمنا v3 في اسم المفتاح لتجاهل أي كاش قديم تالف
+        $cacheKey = "notif_settings:v3:user:{$user->id}:type:{$type}";
 
-    return Cache::remember(
-        $cacheKey,
-        now()->addMinutes(self::SETTINGS_CACHE_TTL_MINUTES),
-        function () use ($user, $type) {
-            $setting = NotificationSetting::where('user_id', $user->id)
-                ->where('notification_type', $type)
-                ->first();
+        return Cache::remember(
+            $cacheKey,
+            now()->addMinutes(self::SETTINGS_CACHE_TTL_MINUTES),
+            function () use ($user, $type) {
+                $setting = NotificationSetting::where('user_id', $user->id)
+                    ->where('notification_type', $type)
+                    ->first();
 
-            // ✅ الحل: تحويل الموديل إلى كائن قياسي (stdClass) قبل الحفظ في الكاش
-            if ($setting) {
-                return (object) $setting->toArray();
+                if ($setting) {
+                    // ✅ إرجاع مصفوفة (Array) وليس Object
+                    return [
+                        'in_app_enabled' => (bool) $setting->in_app_enabled,
+                        'email_enabled'  => (bool) $setting->email_enabled,
+                        'sms_enabled'    => (bool) $setting->sms_enabled,
+                        'push_enabled'   => (bool) $setting->push_enabled,
+                        'is_important'   => (bool) $setting->is_important,
+                    ];
+                }
+
+                return $this->getDefaultSettings();
             }
-
-            return $this->getDefaultSettings();
-        }
-    );
-}
+        );
+    }
 
     /**
      * الإعدادات الافتراضية
+     * ✅ إصلاح: إرجاع مصفوفة (Array)
      */
-    protected function getDefaultSettings(): object
+    protected function getDefaultSettings(): array
     {
-        return (object) [
+        return [
             'in_app_enabled' => true,
             'email_enabled'  => true,
             'sms_enabled'    => false,
@@ -454,22 +434,19 @@ protected function getSettings(User $user, string $type): object
     }
 
     /**
-     * حذف Cache الإعدادات (عند تحديثها)
+     * حذف Cache الإعدادات
      */
     public function clearSettingsCache(User $user, ?string $type = null): void
     {
         if ($type) {
-            Cache::forget("notif_settings:user:{$user->id}:type:{$type}");
+            Cache::forget("notif_settings:v3:user:{$user->id}:type:{$type}");
             return;
         }
 
-        // حذف كل الأنواع
         foreach (self::CHANNELS as $channel) {
-            Cache::forget("notif_settings:user:{$user->id}:type:{$channel}");
+            Cache::forget("notif_settings:v3:user:{$user->id}:type:{$channel}");
         }
 
-        // Fallback: حذف كل مفاتيح المستخدم (يحتاج Redis SCAN)
-        // يمكن استخدام Tags إذا كنت على Redis
         if (Cache::getStore() instanceof \Illuminate\Cache\TaggableStore) {
             Cache::tags(["notif_settings:user:{$user->id}"])->flush();
         }
@@ -477,15 +454,16 @@ protected function getSettings(User $user, string $type): object
 
     /**
      * استخراج القنوات المفعّلة من الإعدادات
+     * ✅ إصلاح: التعامل مع مصفوفة (Array) بدلاً من Object
      */
-    protected function resolveEnabledChannels($settings): array
+    protected function resolveEnabledChannels(array $settings): array
     {
         $channels = [];
 
-        if (!empty($settings->in_app_enabled)) $channels[] = 'in_app';
-        if (!empty($settings->email_enabled))  $channels[] = 'email';
-        if (!empty($settings->sms_enabled))    $channels[] = 'sms';
-        if (!empty($settings->push_enabled))   $channels[] = 'push';
+        if (!empty($settings['in_app_enabled'])) $channels[] = 'in_app';
+        if (!empty($settings['email_enabled']))  $channels[] = 'email';
+        if (!empty($settings['sms_enabled']))    $channels[] = 'sms';
+        if (!empty($settings['push_enabled']))   $channels[] = 'push';
 
         return $channels;
     }
@@ -494,9 +472,6 @@ protected function getSettings(User $user, string $type): object
     // RATE LIMITING
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * فحص Rate Limit للقناة
-     */
     protected function checkRateLimit(string $channel, User $user): bool
     {
         $key = "notif_rl:{$channel}:user:{$user->id}";
@@ -528,14 +503,8 @@ protected function getSettings(User $user, string $type): object
     // HELPERS
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * هل يجب Queue الإشعار؟
-     */
     protected function shouldQueue(array $data): bool
     {
-        // Queue إلا إذا:
-        // - إشعار مهم
-        // - queue غير مفعّل
         if (!empty($data['important'])) {
             return false;
         }
@@ -543,9 +512,6 @@ protected function getSettings(User $user, string $type): object
         return config('queue.default') !== 'sync';
     }
 
-    /**
-     * هل الوقت مناسب لإرسال SMS؟
-     */
     protected function canSendSmsNow(): bool
     {
         $timezone = config('app.timezone', 'Asia/Riyadh');

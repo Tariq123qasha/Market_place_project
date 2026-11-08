@@ -2,6 +2,7 @@
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" dir="rtl">
 <head>
     <meta charset="utf-8">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="theme-color" content="#6366f1">
@@ -212,6 +213,25 @@
 </script>
 
 @include('partials.toast')
+{{-- ═══ BadgeBus (Hook System) ═══ --}}
+<script src="{{ asset('js/badge-bus.js') }}"></script>
+{{-- ═══════════════════════════════════════════════════════════════ --}}
+{{-- 🔄 تحديث العدادات تلقائياً عند وجود flash message                 --}}
+{{-- يعمل لأي صفحة تُعيد redirect مع success/error                     --}}
+{{-- ═══════════════════════════════════════════════════════════════ --}}
+@if(session()->has('success') || session()->has('error') || session()->has('info'))
+    @push('scripts')
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // تأخير صغير للتأكد من تحميل BadgeBus
+            setTimeout(() => window.BadgeBus?.invalidate(), 100);
+        });
+    </script>
+    @endpush
+@endif
+
+    {{-- ═══ Live Badges Module ═══ --}}
+    @include('partials.live-badges')
 
     {{-- Scripts — كلها defer --}}
     <script src="{{ asset('js/custom.js') }}" defer></script>

@@ -1,8 +1,7 @@
-{{--
-    ═══════════════════════════════════════════════════════════════
+{{-- ═══════════════════════════════════════════════════════════════════
     🎴 Product Card Partial — أزرار المفضلة والمقارنة ظاهرة دائماً
-    ═══════════════════════════════════════════════════════════════
---}}
+    ✅ محدّث: أزرار Wishlist/Compare/Cart تعمل مع LiveBadges + CartAjax
+    ═══════════════════════════════════════════════════════════════════ --}}
 
 @php
     // ═══════════════════════════════════════════════════════════
@@ -11,7 +10,7 @@
     $productId  = $product->id;
     $productUrl = route('products.show', $product->slug ?? $product->id);
 
-    // المخزون
+    // المخزون — سيُحسب لاحقاً بعد معرفة المتغيرات
     $totalStock   = (int) ($product->current_stock ?? ($product->variants->sum('quantity') ?? 0));
     $isOutOfStock = $totalStock <= 0;
     $isLowStock   = !$isOutOfStock && $totalStock <= 5;
@@ -59,10 +58,45 @@
         }
     }
 
-    // المتغير الأول
-    $firstVariant = $product->relationLoaded('variants')
-        ? $product->variants->firstWhere('is_active', true)
-        : null;
+    // ═══════════════════════════════════════════════════════════
+    // ✅ اختيار أول متغير صالح (نشط + كمية > 0)
+    // ═══════════════════════════════════════════════════════════
+    $firstVariant = null;
+
+    // الحالة 1: المنتج بدون متغيرات (منتج بسيط)
+    if (!$product->has_variants) {
+        $firstVariant = null;
+    }
+    // الحالة 2: المتغيرات محمّلة مسبقاً (eager loaded)
+    elseif ($product->relationLoaded('variants') && $product->variants) {
+        $firstVariant = $product->variants->first(function ($v) {
+            return (bool) $v->is_active
+                && (int) $v->quantity > 0;
+        });
+    }
+    // الحالة 3: المتغيرات غير محمّلة → استعلام مباشر من DB
+    else {
+        $firstVariant = $product->variants()
+            ->where('is_active', true)
+            ->where('quantity', '>', 0)
+            ->first();
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // 📊 حساب المخزون الكلي (من المتغيرات النشطة فقط)
+    // ═══════════════════════════════════════════════════════════
+    if ($product->has_variants) {
+        $activeVariants = $product->relationLoaded('variants')
+            ? $product->variants->filter(fn($v) => (bool) $v->is_active)
+            : $product->variants()->where('is_active', true)->get();
+
+        $totalStock = (int) $activeVariants->sum(fn($v) => (int) $v->quantity);
+    } else {
+        $totalStock = (int) ($product->current_stock ?? $product->quantity ?? 0);
+    }
+
+    $isOutOfStock = $totalStock <= 0;
+    $isLowStock   = !$isOutOfStock && $totalStock <= 5;
 
     // المتجر
     $storeName = $product->branch->store->name ?? ($product->branch->name ?? 'متجر');
@@ -121,43 +155,53 @@
 
         {{-- ═══════════════════════════════════════════════════════════ --}}
         {{-- ⭐ Action Buttons — ظاهرة دائماً على كل الأجهزة            --}}
+        {{-- ✅ محدّث: type="submit" + form="..." ليعمل مع LiveBadges   --}}
         {{-- ═══════════════════════════════════════════════════════════ --}}
         <div class="absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 lg:top-3 lg:left-3 z-20 flex flex-col gap-1 sm:gap-1.5 lg:gap-2">
 
-            {{-- زر المفضلة --}}
-            <button type="button"
-                    onclick="event.preventDefault(); event.stopPropagation(); document.getElementById('wishlist-form-{{ $productId }}').submit();"
+            {{-- ❤️ زر المفضلة --}}
+            <button type="submit"
+                    form="wishlist-form-{{ $productId }}"
                     class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-100 flex items-center justify-center text-gray-600 hover:text-red-500 hover:bg-red-50 hover:scale-110 active:scale-95 transition"
                     title="إضافة للمفضلة">
                 <i class="far fa-heart text-[11px] sm:text-xs lg:text-sm"></i>
             </button>
-            <form id="wishlist-form-{{ $productId }}" action="{{ route('wishlist.toggle', $product) }}" method="POST" class="hidden">
+            <form id="wishlist-form-{{ $productId }}"
+                  action="{{ route('wishlist.toggle', $product) }}"
+                  method="POST"
+                  class="hidden">
                 @csrf
                 @if($firstVariant)
                     <input type="hidden" name="variant_id" value="{{ $firstVariant->id }}">
                 @endif
             </form>
 
-            {{-- زر المقارنة --}}
-            <button type="button"
-                    onclick="event.preventDefault(); event.stopPropagation(); document.getElementById('compare-form-{{ $productId }}').submit();"
+            {{-- 🔄 زر المقارنة --}}
+            <button type="submit"
+                    form="compare-form-{{ $productId }}"
                     class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-100 flex items-center justify-center text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 hover:scale-110 active:scale-95 transition"
                     title="إضافة للمقارنة">
                 <i class="fas fa-exchange-alt text-[10px] sm:text-xs lg:text-sm"></i>
             </button>
-            <form id="compare-form-{{ $productId }}" action="{{ route('compare.toggle', $product) }}" method="POST" class="hidden">
+            <form id="compare-form-{{ $productId }}"
+                  action="{{ route('compare.toggle', $product) }}"
+                  method="POST"
+                  class="hidden">
                 @csrf
             </form>
 
-            {{-- ✅ زر السلة السريع — على الجوال فقط --}}
+            {{-- 🛒 زر السلة السريع — على الجوال فقط --}}
             @if(!$isOutOfStock)
-                <button type="button"
-                        onclick="event.preventDefault(); event.stopPropagation(); document.getElementById('cart-quick-form-{{ $productId }}').submit();"
+                <button type="submit"
+                        form="cart-quick-form-{{ $productId }}"
                         class="w-7 h-7 sm:w-8 sm:h-8 lg:hidden rounded-full bg-indigo-600 text-white shadow-md flex items-center justify-center hover:bg-indigo-700 hover:scale-110 active:scale-95 transition"
                         title="أضف للسلة">
                     <i class="fas fa-cart-plus text-[11px] sm:text-xs"></i>
                 </button>
-                <form id="cart-quick-form-{{ $productId }}" action="{{ route('cart.add', $product) }}" method="POST" class="hidden">
+                <form id="cart-quick-form-{{ $productId }}"
+                      action="{{ route('cart.add', $product) }}"
+                      method="POST"
+                      class="hidden">
                     @csrf
                     <input type="hidden" name="quantity" value="1">
                     @if($firstVariant)
@@ -302,3 +346,142 @@
         </div>
     </div>
 </div>
+
+{{-- ═══════════════════════════════════════════════════════════════
+     🛒 AJAX Add-to-Cart — يُحمَّل مرة واحدة فقط لكل صفحة
+     ✅ محدّث: يُطلق LiveBadges.refresh() بعد كل إضافة ناجحة
+     ═══════════════════════════════════════════════════════════════ --}}
+@once
+@push('scripts')
+<script>
+(function () {
+    'use strict';
+
+    // حماية مزدوجة: لا تُعيد التهيئة إن كانت محمّلة مسبقاً
+    if (window.CartAjaxLoaded) return;
+    window.CartAjaxLoaded = true;
+
+    /* ─────────────────────────────────────────────────────
+       🔔 Toast — رسالة عائمة بدون reload
+       ───────────────────────────────────────────────────── */
+    function showToast(message, type = 'success') {
+        const existing = document.getElementById('global-toast');
+        if (existing) existing.remove();
+
+        const colors = { success: 'bg-emerald-500', error: 'bg-red-500', info: 'bg-blue-500' };
+        const icons  = { success: 'fa-check-circle', error: 'fa-exclamation-circle', info: 'fa-info-circle' };
+
+        const toast = document.createElement('div');
+        toast.id = 'global-toast';
+        toast.className = `fixed top-5 left-1/2 -translate-x-1/2 z-[99999] ${colors[type]} text-white px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 text-sm font-semibold`;
+        toast.style.cssText += 'transition: opacity .3s, transform .3s; opacity: 1;';
+        toast.innerHTML = `<i class="fas ${icons[type]} text-lg"></i><span>${message}</span>`;
+
+        document.body.appendChild(toast);
+
+        setTimeout(() => {
+            toast.style.opacity = '0';
+            toast.style.transform = 'translate(-50%, -20px)';
+            setTimeout(() => toast.remove(), 300);
+        }, 2500);
+    }
+
+    /* ─────────────────────────────────────────────────────
+       🧮 تحديث عداد السلة في الهيدر
+       ───────────────────────────────────────────────────── */
+    function updateCartCounter(cart) {
+        if (!cart) return;
+        document.querySelectorAll('[data-cart-count]').forEach(el => {
+            const count = cart.items_count ?? 0;
+            el.textContent = count > 99 ? '99+' : count;
+            el.classList.toggle('hidden', count <= 0);
+            el.classList.add('animate-bounce');
+            setTimeout(() => el.classList.remove('animate-bounce'), 600);
+        });
+    }
+
+    /* ─────────────────────────────────────────────────────
+       📦 معالج نموذج الإضافة
+       ───────────────────────────────────────────────────── */
+    async function handleCartSubmit(form) {
+        const btn = form.querySelector('button[type="submit"]')
+                 || document.querySelector(`button[form="${form.id}"]`);
+        const original    = btn ? btn.innerHTML : '';
+        const originalCls = btn ? btn.className : '';
+
+        if (btn) {
+            btn.disabled = true;
+            btn.classList.add('opacity-70', 'cursor-not-allowed');
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        }
+
+        try {
+            const res = await fetch(form.action, {
+                method: 'POST',
+                body:   new FormData(form),
+                headers: {
+                    'Accept':           'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN':     document.querySelector('meta[name="csrf-token"]')?.content || '',
+                },
+            });
+
+            const data = await res.json();
+
+  if (res.ok && data.success) {
+    showToast(data.message || 'تمت الإضافة بنجاح', 'success');
+
+    // ✅ Hook مركزي — كل شيء يستمع
+    if (window.BadgeBus) {
+        if (data.counts) window.BadgeBus.emit(data.counts);
+        else window.BadgeBus.invalidate();
+    } else if (window.LiveBadges?.refresh) {
+        window.LiveBadges.refresh();
+    }
+}
+        } catch (err) {
+            console.error('Cart AJAX error:', err);
+            showToast('تعذّر الاتصال بالخادم', 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.classList.remove('opacity-70', 'cursor-not-allowed');
+                btn.className = originalCls;
+                btn.innerHTML = original;
+            }
+        }
+    }
+
+    /* ─────────────────────────────────────────────────────
+       🔗 ربط النماذج (مرة واحدة لكل نموذج)
+       ───────────────────────────────────────────────────── */
+    function bindCartForms() {
+        document.querySelectorAll('form[action*="/cart/add"]').forEach(form => {
+            if (form.dataset.cartBound === '1') return;
+            form.dataset.cartBound = '1';
+
+            form.addEventListener('submit', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handleCartSubmit(form);
+            });
+        });
+    }
+
+    // التشغيل الأولي
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bindCartForms);
+    } else {
+        bindCartForms();
+    }
+
+    // إعادة الربط للمنتجات المحمّلة ديناميكياً (filters / infinite scroll)
+    new MutationObserver(() => bindCartForms())
+        .observe(document.body, { childList: true, subtree: true });
+
+    // إتاحة خارجية
+    window.CartAjax = { showToast, updateCartCounter, bindCartForms };
+})();
+</script>
+@endpush
+@endonce

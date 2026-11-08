@@ -1255,10 +1255,12 @@
     /* ══════════════════════════════════════════
        تحديث الإجماليات
     ══════════════════════════════════════════ */
-  function updateCartTotals(data) {
+function updateCartTotals(data) {
     if (!data || !data.cart) return;
 
-    // ═══ Subtotal + Tax + Grand Total + Savings ═══
+    // ═══════════════════════════════════════════════════════════
+    // 💰 تحديث الإجماليات
+    // ═══════════════════════════════════════════════════════════
     setText('[data-cart-subtotal]',     fmt(data.cart.subtotal));
     setText('[data-cart-tax]',          fmt(data.cart.tax));
     setText('[data-cart-grand-total]',  fmt(data.cart.grand_total));
@@ -1276,7 +1278,7 @@
         }
     }
 
-    // ═══ Counts ═══
+    // ═══ Counts (داخل صفحة السلة) ═══
     if (data.cart.items_count !== undefined) {
         setText('[data-cart-items-count]',  data.cart.items_count);
         setText('[data-cart-pieces-count]', data.cart.pieces_count);
@@ -1302,7 +1304,7 @@
         setText('[data-free-shipping-remaining]', fmt(data.free_shipping.remaining));
     }
 
-    // ═══ Savings Row ("وفّرت") — داخل الدالة الآن ✅ ═══
+    // ═══ Savings Row ═══
     const savingsRow = document.querySelector('[data-cart-savings-row]');
     if (savingsRow) {
         if (data.cart.savings > 0) {
@@ -1311,7 +1313,27 @@
             savingsRow.classList.add('hidden');
         }
     }
-}  // ← نهاية الدالة (بعد savingsRow)
+
+    // ═══════════════════════════════════════════════════════════
+    // 🎯 ✅ الحل — مزامنة عدادات النافبار + mobile-nav
+    // ═══════════════════════════════════════════════════════════
+    if (window.BadgeBus && data.counts) {
+        // ✅ الطريقة المثالية: استخدام counts من السيرفر
+        window.BadgeBus.emit(data.counts);
+    } else {
+        // 🛟 Fallback: تحديث مباشر لعداد السلة فقط
+        const cartCount = data.cart.items_count ?? 0;
+        document.querySelectorAll('[data-cart-count]').forEach(el => {
+            el.textContent = cartCount > 99 ? '99+' : cartCount;
+            el.classList.toggle('hidden', cartCount <= 0);
+
+            if (cartCount > 0) {
+                el.classList.add('animate-bounce');
+                setTimeout(() => el.classList.remove('animate-bounce'), 600);
+            }
+        });
+    }
+} // ← نهاية الدالة (بعد savingsRow)
     /* ═══════════════════════════════════════════════════════════
        ⭐ Quantity AJAX (Optimistic UI)
     ═══════════════════════════════════════════════════════════ */

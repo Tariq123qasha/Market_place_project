@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Navigation\NavigationDataService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,43 +16,44 @@ class NotificationController extends Controller
     // ثوابت
     // ═══════════════════════════════════════════════════════════════
 
-    private const PER_PAGE = 20;
+    private const PER_PAGE     = 20;
     private const MAX_PER_PAGE = 100;
 
     // ═══════════════════════════════════════════════════════════════
-    // INDEX — عرض قائمة الإشعارات
+    // 🧠 HELPER — العدادات الحيّة
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * عرض إشعارات المستخدم مع دعم الفلترة والبحث
-     *
-     * GET /notifications
-     */
+    protected function freshCounts(): array
+    {
+        NavigationDataService::bustCache();
+
+        return app(NavigationDataService::class)->getCounts(auth()->user());
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // 📄 INDEX — عرض قائمة الإشعارات
+    // ═══════════════════════════════════════════════════════════════
+
     public function index(Request $request): View
     {
         $user = auth()->user();
 
-        // ═══ Pagination ديناميكي ═══
         $perPage = max(5, min(
             self::MAX_PER_PAGE,
             (int) $request->input('per_page', self::PER_PAGE)
         ));
 
-        // ═══ Query الأساسي ═══
         $query = $user->notifications();
 
-        // ═══ فلترة: غير المقروءة فقط ═══
         if ($request->boolean('unread')) {
             $query = $user->unreadNotifications();
         }
 
-        // ═══ فلترة حسب النوع ═══
         if ($request->filled('type')) {
             $type = $request->input('type');
             $query->where('data->type', $type);
         }
 
-        // ═══ بحث في العنوان والنص ═══
         if ($request->filled('search')) {
             $search = trim($request->input('search'));
             $query->where(function ($q) use ($search) {
@@ -60,7 +62,6 @@ class NotificationController extends Controller
             });
         }
 
-        // ═══ فلترة حسب التاريخ ═══
         if ($request->filled('from')) {
             $query->where('created_at', '>=', $request->input('from'));
         }
@@ -69,20 +70,17 @@ class NotificationController extends Controller
             $query->where('created_at', '<=', $request->input('to'));
         }
 
-        // ═══ النتائج ═══
         $notifications = $query->paginate($perPage)->withQueryString();
 
-        // ═══ إحصائيات ═══
         $stats = [
-            'total'      => $user->notifications()->count(),
-            'unread'     => $user->unreadNotifications()->count(),
-            'today'      => $user->notifications()
+            'total'     => $user->notifications()->count(),
+            'unread'    => $user->unreadNotifications()->count(),
+            'today'     => $user->notifications()
                 ->whereDate('created_at', today())->count(),
-            'this_week'  => $user->notifications()
+            'this_week' => $user->notifications()
                 ->where('created_at', '>=', now()->startOfWeek())->count(),
         ];
 
-        // ═══ أنواع الإشعارات المتاحة (للفلتر) ═══
         $availableTypes = $this->getAvailableTypes($user);
 
         return view('notifications.index', compact(
@@ -93,23 +91,20 @@ class NotificationController extends Controller
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // SHOW — عرض إشعار واحد
+    // 👁️ SHOW — عرض إشعار واحد
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * عرض تفاصيل إشعار
-     *
-     * GET /notifications/{id}
-     */
     public function show(string $id): View
     {
         $user = auth()->user();
 
         $notification = $user->notifications()->findOrFail($id);
 
-        // ═══ تعليم تلقائي كمقروء عند العرض ═══
         if (is_null($notification->read_at)) {
             $notification->markAsRead();
+
+            // ✅ إبطال الكاش لأن العدادات تغيّرت
+            NavigationDataService::bustCache();
 
             Log::debug('Notification auto-marked as read', [
                 'user_id'         => $user->id,
@@ -117,7 +112,6 @@ class NotificationController extends Controller
             ]);
         }
 
-        // ═══ تحويل data إلى array ═══
         $notificationData = is_array($notification->data)
             ? $notification->data
             : json_decode($notification->data, true) ?? [];
@@ -126,14 +120,9 @@ class NotificationController extends Controller
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // MARK AS READ
+    // ✅ MARK AS READ — تعليم إشعار واحد
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * تعليم إشعار كمقروء
-     *
-     * POST /notifications/{id}/read
-     */
     public function markAsRead(Request $request, string $id): RedirectResponse|JsonResponse
     {
         $user = auth()->user();
@@ -141,7 +130,6 @@ class NotificationController extends Controller
         try {
             $notification = $user->notifications()->findOrFail($id);
 
-            // ═══ لا نُعيد التعليم إذا كان مقروءاً ═══
             if (is_null($notification->read_at)) {
                 $notification->markAsRead();
 
@@ -151,11 +139,14 @@ class NotificationController extends Controller
                 ]);
             }
 
-            // ═══ استجابة AJAX ═══
+            // ✅ استجابة AJAX
             if ($request->wantsJson()) {
                 return response()->json([
-                    'success' => true,
-                    'unread_count' => $user->unreadNotifications()->count(),
+                    'success'         => true,
+                    'message'         => 'تم تعليم الإشعار كمقروء',
+                    'notification_id' => $id,
+                    'unread_count'    => $user->unreadNotifications()->count(),
+                    'counts'          => $this->freshCounts(),
                 ]);
             }
 
@@ -170,6 +161,7 @@ class NotificationController extends Controller
             }
 
             return back()->with('error', 'الإشعار غير موجود');
+
         } catch (\Throwable $e) {
             Log::error('Failed to mark notification as read', [
                 'user_id'         => $user->id,
@@ -188,11 +180,10 @@ class NotificationController extends Controller
         }
     }
 
-    /**
-     * تعليم جميع الإشعارات كمقروءة
-     *
-     * POST /notifications/mark-all-read
-     */
+    // ═══════════════════════════════════════════════════════════════
+    // ✅ MARK ALL AS READ
+    // ═══════════════════════════════════════════════════════════════
+
     public function markAllAsRead(Request $request): RedirectResponse|JsonResponse
     {
         $user = auth()->user();
@@ -211,8 +202,13 @@ class NotificationController extends Controller
 
             if ($request->wantsJson()) {
                 return response()->json([
-                    'success' => true,
-                    'count'   => $count,
+                    'success'      => true,
+                    'message'      => $count > 0
+                        ? "تم تعليم {$count} إشعار كمقروء"
+                        : 'لا توجد إشعارات غير مقروءة',
+                    'count'        => $count,
+                    'unread_count' => 0,
+                    'counts'       => $this->freshCounts(),
                 ]);
             }
 
@@ -238,14 +234,9 @@ class NotificationController extends Controller
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // DELETE
+    // 🗑️ DESTROY — حذف إشعار
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * حذف إشعار
-     *
-     * DELETE /notifications/{id}
-     */
     public function destroy(Request $request, string $id): RedirectResponse|JsonResponse
     {
         $user = auth()->user();
@@ -261,8 +252,11 @@ class NotificationController extends Controller
 
             if ($request->wantsJson()) {
                 return response()->json([
-                    'success' => true,
-                    'unread_count' => $user->unreadNotifications()->count(),
+                    'success'         => true,
+                    'message'         => 'تم حذف الإشعار',
+                    'notification_id' => $id,
+                    'unread_count'    => $user->unreadNotifications()->count(),
+                    'counts'          => $this->freshCounts(),
                 ]);
             }
 
@@ -270,8 +264,12 @@ class NotificationController extends Controller
 
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
             if ($request->wantsJson()) {
-                return response()->json(['success' => false, 'message' => 'الإشعار غير موجود'], 404);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'الإشعار غير موجود',
+                ], 404);
             }
+
             return back()->with('error', 'الإشعار غير موجود');
 
         } catch (\Throwable $e) {
@@ -282,17 +280,20 @@ class NotificationController extends Controller
             ]);
 
             if ($request->wantsJson()) {
-                return response()->json(['success' => false, 'message' => 'فشل الحذف'], 500);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'فشل الحذف',
+                ], 500);
             }
+
             return back()->with('error', 'فشل الحذف');
         }
     }
 
-    /**
-     * حذف جميع الإشعارات المقروءة
-     *
-     * DELETE /notifications/clear-read
-     */
+    // ═══════════════════════════════════════════════════════════════
+    // 🗑️ CLEAR READ — حذف كل المقروءة
+    // ═══════════════════════════════════════════════════════════════
+
     public function clearRead(Request $request): RedirectResponse|JsonResponse
     {
         $user = auth()->user();
@@ -310,7 +311,14 @@ class NotificationController extends Controller
             }
 
             if ($request->wantsJson()) {
-                return response()->json(['success' => true, 'count' => $count]);
+                return response()->json([
+                    'success' => true,
+                    'message' => $count > 0
+                        ? "تم حذف {$count} إشعار مقروء"
+                        : 'لا توجد إشعارات مقروءة',
+                    'count'   => $count,
+                    'counts'  => $this->freshCounts(),
+                ]);
             }
 
             return back()->with('success', $count > 0
@@ -324,7 +332,10 @@ class NotificationController extends Controller
             ]);
 
             if ($request->wantsJson()) {
-                return response()->json(['success' => false, 'message' => 'فشل الحذف'], 500);
+                return response()->json([
+                    'success' => false,
+                    'message' => 'فشل الحذف',
+                ], 500);
             }
 
             return back()->with('error', 'فشل الحذف');
@@ -332,14 +343,9 @@ class NotificationController extends Controller
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // API — عدد الإشعارات غير المقروءة
+    // 📊 UNREAD COUNT — API للـ Polling
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * عدد الإشعارات غير المقروءة (AJAX/Polling)
-     *
-     * GET /notifications/unread-count
-     */
     public function unreadCount(): JsonResponse
     {
         $user = auth()->user();
@@ -362,12 +368,9 @@ class NotificationController extends Controller
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // PRIVATE HELPERS
+    // 🔧 PRIVATE HELPERS
     // ═══════════════════════════════════════════════════════════════
 
-    /**
-     * استخراج أنواع الإشعارات المتاحة للمستخدم
-     */
     protected function getAvailableTypes($user): array
     {
         try {
@@ -381,7 +384,6 @@ class NotificationController extends Controller
                 ->filter()
                 ->toArray();
         } catch (\Throwable $e) {
-            // SQLite أو MySQL قد لا يدعم json_extract بنفس الطريقة
             return [];
         }
     }

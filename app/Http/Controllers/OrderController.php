@@ -194,6 +194,9 @@ class OrderController extends Controller
             'order_number'   => $order->order_number,
             'payment_method' => $request->payment_method,
         ]);
+        // ✅ إبطال عدادات السلة والشحنات
+\App\Services\Navigation\NavigationDataService::bustCache();
+\Illuminate\Support\Facades\Cache::forget("nav.menu.v4." . auth()->id());
 
         // ─────────────────────────────────────────────
         // 4.3) معالجة الدفع حسب الطريقة

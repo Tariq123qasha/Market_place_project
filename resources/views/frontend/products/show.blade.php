@@ -965,42 +965,44 @@ function productPage(product, variants, priceDisplay, taxEnabled, pricesIncludeT
             this.variants.forEach(v => (v.option_values || []).forEach(ov => uniqueOptions.add(ov.option_id)));
             return uniqueOptions.size;
         },
+// ✅ إضافة هذا المتغير (Getter) لمعرف المتغير المختار
+get selectedVariantId() {
+    return this.selectedVariant ? this.selectedVariant.id : null;
+},
 
-        get needsSelection() {
-            if (!this.product.has_variants) return false;
-            return Object.values(this.selectedOptions).filter(Boolean).length < this.requiredOptionsCount;
-        },
+get selectedVariant() {
+    if (!this.product.has_variants || !this.variants.length) return null;
+    
+    // البحث عن التطابق التام
+    const match = this.variants.find(v =>
+        v.option_values.every(ov => String(this.selectedOptions[ov.option_id]) === String(ov.id))
+    );
+    
+    return match || null;
+},
 
-        get selectedVariant() {
-            if (!this.product.has_variants || !this.variants.length) return null;
-            
-            // البحث عن التطابق التام
-            const match = this.variants.find(v =>
-                v.option_values.every(ov => String(this.selectedOptions[ov.option_id]) === String(ov.id))
-            );
-            
-            if (!match) console.log('No variant matched for selected options:', this.selectedOptions);
-            else console.log('Variant matched:', match);
-            
-            return match || null;
-        },
+get currentStock() {
+    if (this.selectedVariant) return this.selectedVariant.quantity;
+    return this.variants.reduce((sum, v) => sum + (v.quantity || 0), 0);
+},
 
-        get currentStock() {
-            if (this.selectedVariant) return this.selectedVariant.quantity;
-            return this.variants.reduce((sum, v) => sum + (v.quantity || 0), 0);
-        },
+get isOutOfStock() {
+    if (this.product.has_variants) {
+        if (this.selectedVariant) return this.selectedVariant.quantity <= 0;
+        return !this.variants.some(v => v.quantity > 0); 
+    }
+    return (this.product.quantity ?? 0) <= 0;
+},
 
-        get isOutOfStock() {
-            if (this.product.has_variants) {
-                if (this.selectedVariant) return this.selectedVariant.quantity <= 0;
-                return !this.variants.some(v => v.quantity > 0); // مخزون إجمالي
-            }
-            return (this.product.quantity ?? 0) <= 0;
-        },
+// ✅ إصلاح جذري: الزر يعتمد فقط على وجود متغير صالح أو نفاذ المخزون
+get needsSelection() {
+    if (!this.product.has_variants) return false;
+    return this.selectedVariant === null; // إذا لم يتم العثور على متغير يطابق اختيارات المستخدم
+},
 
-        get isButtonDisabled() {
-            return this.isOutOfStock || this.needsSelection;
-        },
+get isButtonDisabled() {
+    return this.isOutOfStock || this.needsSelection;
+},
 
         get displayPrice() {
             return this.selectedVariant?.price ?? this.product.price;

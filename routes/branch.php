@@ -149,3 +149,17 @@ Route::prefix('banners')->name('banners.')->group(function () {
 use App\Http\Controllers\Branch\ReportsDashboardController;
 
 Route::get('/reports-dashboard', [ReportsDashboardController::class, 'dashboard'])->name('reports.dashboard');
+// routes/branch.php
+
+// ⚠️ مهم: نضع pricing routes قبل Route::resource لتفادي تعارض products/{product}
+Route::prefix('pricing')->name('pricing.')->group(function () {
+    Route::get('/',            [ProductController::class, 'pricing'])->name('index');
+    Route::get('/rows',        [ProductController::class, 'pricingRows'])->name('rows');
+    Route::post('/batch-save', [ProductController::class, 'pricingBatchSave'])->name('batch-save'); // ✅ جديد
+});
+
+Route::get('/products/search-variants', [ProductController::class, 'searchVariants'])
+    ->name('products.search-variants');
+
+// ثم (كما هو):
+Route::resource('products', ProductController::class);

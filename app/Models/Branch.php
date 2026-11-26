@@ -78,7 +78,7 @@ public function subOrders(): HasMany
     }
 
 /**
- * ✅ مندوبو هذا الفرع.
+ * ✅ مندوبو هذا البائع.
  */
 public function deliveryAgents(): HasMany
 {
@@ -108,9 +108,10 @@ public function adPurchases(): HasMany
     /**
      * العلاقة مع سجل التدقيق
      */
-    public function auditLogs(): HasMany
+       public function auditLogs(): HasMany
     {
-        return $this->hasMany(BranchAuditLog::class);
+        // ✅ تحديد المفتاح الأجنبي بشكل صريح
+        return $this->hasMany(BranchAuditLog::class, 'branch_id');
     }
 
     /**
@@ -122,7 +123,7 @@ public function adPurchases(): HasMany
     }
 
     /**
-     * العلاقة مع رصيد الفرع
+     * العلاقة مع رصيد البائع
      */
     public function balance(): HasOne
     {
@@ -130,7 +131,7 @@ public function adPurchases(): HasMany
     }
 
     /**
-     * المشرف الذي وافق على الفرع
+     * المشرف الذي وافق على البائع
      */
     public function approvedBy(): BelongsTo
     {
@@ -142,7 +143,7 @@ public function products()
     return $this->hasMany(Product::class);
 }
     /**
-     * التحقق من حالة الفرع
+     * التحقق من حالة البائع
      */
  
 
@@ -151,7 +152,7 @@ public function products()
 
 
     /**
-     * إعدادات الشحن الخاصة بالفرع.
+     * إعدادات الشحن الخاصة بالبائع.
      */
     public function shippingSettings(): HasOne
     {
@@ -173,7 +174,7 @@ public function products()
     }
 
     /**
-     * نطاق الفروع النشطين
+     * نطاق البائعين النشطين
      */
     public function scopeActive($query)
     {
@@ -189,7 +190,7 @@ public function suppliers(): HasMany
     return $this->hasMany(Supplier::class);
 }
     /**
-     * نطاق الفروع المعلقين
+     * نطاق البائعين المعلقين
      */
     public function scopePending($query)
     {

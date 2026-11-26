@@ -87,15 +87,85 @@ class CommissionStructureController extends Controller
     /**
      * عرض جميع هياكل العمولات.
      */
-    public function index(Request $request): View
+   
+    public function index(Request $request)
     {
-        $structures = CommissionStructure::with('createdBy')
-            ->when($request->scope_type, fn($q) => $q->where('scope_type', $request->scope_type))
-            ->when($request->is_active !== null, fn($q) => $q->where('is_active', $request->is_active))
-            ->latest()
-            ->paginate(20);
+        $query = CommissionStructure::with('createdBy');
 
-        return view('admin.commissions.structures.index', compact('structures'));
+        // 1. الفلاتر
+        if ($request->filled('search')) {
+            $query->where('id', $request->search);
+        }
+        if ($request->filled('scope_type')) {
+            $query->where('scope_type', $request->scope_type);
+        }
+        if ($request->filled('is_active')) {
+            $query->where('is_active', $request->is_active === '1');
+        }
+
+        $structures = (clone $query)->latest()->paginate(20);
+
+        // جلب القائمة للبحث
+        $searchableStructures = CommissionStructure::select('id', 'name')
+            ->orderBy('name')
+            ->get()
+            ->map(fn($s) => ['id' => (string) $s->id, 'name' => $s->name])
+            ->toArray();
+
+        // 2. الإحصائيات
+        $stats = [
+            'total'    => (clone $query)->count(),
+            'active'   => (clone $query)->where('is_active', true)->count(),
+            'platform' => (clone $query)->where('scope_type', 'platform')->count(),
+            'specific' => (clone $query)->whereIn('scope_type', ['category', 'branch', 'product'])->count(),
+        ];
+
+        // 3. المخططات (توزيع الأنواع)
+        $typeLabels = [
+            'percentage' => 'نسبة مئوية', 'fixed' => 'مبلغ ثابت',
+            'mixed' => 'مختلط', 'tiered' => 'متدرج',
+        ];
+        $typeChartData = (clone $query)->selectRaw('type, count(*) as count')
+            ->groupBy('type')
+            ->get()
+            ->map(fn($item) => [
+                'name' => $typeLabels[$item->type] ?? $item->type,
+                'value' => $item->count
+            ])->toArray();
+
+        $chartData = ['type' => $typeChartData];
+
+        // 4. استجابة AJAX
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'html'      => view('admin.commissions.structures._table', compact('structures'))->render(),
+                'stats'     => $stats,
+                'chartData' => $chartData,
+            ]);
+        }
+
+        return view('admin.commissions.structures.index', compact('structures', 'stats', 'chartData', 'searchableStructures'));
+    }
+
+    // ... (باقي الدوال store, create, edit, update كما هي) ...
+
+    public function destroy(Request $request, CommissionStructure $structure)
+    {
+        // منع حذف العمولة الافتراضية إن كانت مرتبطة
+        if ($structure->scope_type === 'platform' && $structure->is_active) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'لا يمكن حذف العمولة العامة النشطة'], 422);
+            }
+            return back()->with('error', 'لا يمكن حذف العمولة العامة النشطة');
+        }
+
+        $structure->delete();
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'تم حذف الهيكل بنجاح']);
+        }
+
+        return redirect()->route('admin.commissions.structures.index')->with('success', 'تم حذف الهيكل');
     }
 
     /**
@@ -188,20 +258,9 @@ class CommissionStructureController extends Controller
         return redirect()->route('admin.commissions.structures.index')
             ->with('success', 'تم تحديث هيكل العمولة بنجاح');
     }
+    public function show(CommissionStructure $structure): View
+{
+    return view('admin.commissions.structures.show', compact('structure'));
+}
 
-    /**
-     * حذف هيكل عمولة.
-     */
-    public function destroy(CommissionStructure $structure): RedirectResponse
-    {
-        // منع حذف العمولة الافتراضية إن كانت مرتبطة
-        if ($structure->scope_type === 'platform' && $structure->is_active) {
-            return back()->with('error', 'لا يمكن حذف العمولة العامة النشطة');
-        }
-
-        $structure->delete();
-
-        return redirect()->route('admin.commissions.structures.index')
-            ->with('success', 'تم حذف الهيكل');
-    }
 }

@@ -881,7 +881,7 @@
                         'icon'  => 'fa-coins',
                         'items' => [
                             ['route' => 'admin.commissions.structures.index', 'icon' => 'fa-percent',         'title' => 'هياكل العمولات',  'subtitle' => 'إدارة العمولات',      'color' => 'indigo'],
-                            ['route' => 'admin.commissions.reports',          'icon' => 'fa-chart-bar',       'title' => 'تقرير العمولات',  'subtitle' => 'تقارير مالية',         'color' => 'emerald'],
+                            ['route' => 'admin.commissions.reports.index',          'icon' => 'fa-chart-bar',       'title' => 'تقرير العمولات',  'subtitle' => 'تقارير مالية',         'color' => 'emerald'],
                             ['route' => 'admin.wallets.index',                'icon' => 'fa-wallet',          'title' => 'المحافظ',         'subtitle' => 'إدارة الأرصدة',        'color' => 'emerald'],
                             ['route' => 'admin.withdrawals.index',            'icon' => 'fa-money-bill-wave', 'title' => 'طلبات السحب',     'subtitle' => 'مراجعة السحوبات',      'color' => 'blue'],
                             ['route' => 'admin.payment-gateways.index',       'icon' => 'fa-credit-card',     'title' => 'بوابات الدفع',    'subtitle' => 'إدارة المدفوعات',      'color' => 'orange'],

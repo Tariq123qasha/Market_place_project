@@ -133,7 +133,11 @@ class CartService
                     'product_id' => $product->id,
                     'variant_id' => $variantId,
                     'branch_id' => $product->branch_id,
-                    'product_name' => $product->name,
+               'product_name' => $variant
+    ? $product->name . ' - ' . $variant->optionValues
+        ->map(fn ($optionValue) => $optionValue->value)
+        ->implode(' - ')
+    : $product->name,
                     'product_image' => $variant?->image_url ?? $product->primary_image_url,
                     'variant_details' => $variant ? $variant->optionValues->pluck('value', 'option.name') : null,
                     'sku' => $variant?->sku ?? $product->sku,

@@ -23,45 +23,75 @@ class DeliveryAssignmentController extends Controller
     /**
  * صفحة المهام غير المُسندة (تشمل الحالات النشطة للإسناد).
  */
-public function index(Request $request): View
+public function index(Request $request)
 {
-    $tasks = DeliveryTask::whereIn('status', [
+    // 1. بناء الاستعلام الأساسي
+    $query = DeliveryTask::whereIn('status', [
         TaskStatus::PENDING_ASSIGNMENT->value,
-        TaskStatus::OFFERED_TO_AGENT->value,   // ✅ جديد — الأهم
+        TaskStatus::OFFERED_TO_AGENT->value,
         TaskStatus::REJECTED->value,
         TaskStatus::EXPIRED_OFFER->value,
     ])
-        ->when($request->status, fn ($q) => $q->where('status', $request->status))
-        ->when($request->priority, fn ($q) => $q->where('priority', $request->priority))
-        ->when($request->branch_id, fn ($q) => $q->where('branch_id', $request->branch_id))
-        ->with([
-            'order',
-            'customer.user',
-            'branch',
-            'currentOfferedAgent.user',   // ✅ لعرض اسم المندوب المعروض عليه
-        ])
-        ->orderByRaw("
-            CASE status
-                WHEN 'pending_assignment' THEN 1
-                WHEN 'expired_offer' THEN 2
-                WHEN 'rejected' THEN 3
-                WHEN 'offered_to_agent' THEN 4
-                ELSE 5
-            END
-        ")
-        ->orderByDesc('created_at')
-        ->paginate(20)
-        ->withQueryString();
+    ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
+    ->when($request->filled('priority'), fn ($q) => $q->where('priority', $request->priority))
+    ->with([
+        'order', 'customer.user', 'branch', 'currentOfferedAgent.user',
+    ])
+    ->orderByRaw("
+        CASE status
+            WHEN 'pending_assignment' THEN 1
+            WHEN 'expired_offer' THEN 2
+            WHEN 'rejected' THEN 3
+            WHEN 'offered_to_agent' THEN 4
+            ELSE 5
+        END
+    ")
+    ->orderByDesc('created_at');
 
-    // إحصائيات سريعة
+    $tasks = (clone $query)->paginate(20)->withQueryString();
+
+    // 2. الإحصائيات (مفلترة)
+    $statsRow = (clone $query)->reorder()->selectRaw("
+        COUNT(*) as total,
+        SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as pending,
+        SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as offered,
+        SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as rejected,
+        SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as expired
+    ", [
+        TaskStatus::PENDING_ASSIGNMENT->value,
+        TaskStatus::OFFERED_TO_AGENT->value,
+        TaskStatus::REJECTED->value,
+        TaskStatus::EXPIRED_OFFER->value,
+    ])->first();
+
     $stats = [
-        'pending' => DeliveryTask::where('status', TaskStatus::PENDING_ASSIGNMENT->value)->count(),
-        'offered' => DeliveryTask::where('status', TaskStatus::OFFERED_TO_AGENT->value)->count(),
-        'rejected' => DeliveryTask::where('status', TaskStatus::REJECTED->value)->count(),
-        'expired' => DeliveryTask::where('status', TaskStatus::EXPIRED_OFFER->value)->count(),
+        'total'    => (int) ($statsRow->total ?? 0),
+        'pending'  => (int) ($statsRow->pending ?? 0),
+        'offered'  => (int) ($statsRow->offered ?? 0),
+        'rejected' => (int) ($statsRow->rejected ?? 0),
+        'expired'  => (int) ($statsRow->expired ?? 0),
     ];
 
-    return view('admin.delivery.assignments.index', compact('tasks', 'stats'));
+    // 3. المخططات (توزيع المهام)
+    $chartData = [
+        'status' => [
+            ['name' => 'بانتظار الإسناد', 'value' => $stats['pending'], 'itemStyle' => ['color' => '#64748b']],
+            ['name' => 'معروضة', 'value' => $stats['offered'], 'itemStyle' => ['color' => '#f59e0b']],
+            ['name' => 'مرفوضة', 'value' => $stats['rejected'], 'itemStyle' => ['color' => '#f43f5e']],
+            ['name' => 'منتهية', 'value' => $stats['expired'], 'itemStyle' => ['color' => '#f97316']],
+        ]
+    ];
+
+    // 4. استجابة AJAX
+    if ($request->ajax() || $request->expectsJson()) {
+        return response()->json([
+            'html'      => view('admin.delivery.assignments._tasks-list', compact('tasks'))->render(),
+            'stats'     => $stats,
+            'chartData' => $chartData,
+        ]);
+    }
+
+    return view('admin.delivery.assignments.index', compact('tasks', 'stats', 'chartData'));
 }
 
     /**

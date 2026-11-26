@@ -1,4 +1,5 @@
 <?php
+// app/Models/ProductVariant.php
 
 namespace App\Models;
 
@@ -17,6 +18,7 @@ class ProductVariant extends Model
         'price',
         'compare_at_price',
         'cost_price',
+        'wholesale_price',   // ✅ جديد
         'quantity',
         'low_stock_threshold',
         'weight',
@@ -29,11 +31,12 @@ class ProductVariant extends Model
     ];
 
     protected $casts = [
-        'price' => 'decimal:2',
-        'compare_at_price' => 'decimal:2',
-        'cost_price' => 'decimal:2',
-        'is_active' => 'boolean',
-        'quantity' => 'integer',
+        'price'           => 'decimal:2',
+        'compare_at_price'=> 'decimal:2',
+        'cost_price'      => 'decimal:2',
+        'wholesale_price' => 'decimal:2',   // ✅ جديد
+        'is_active'       => 'boolean',
+        'quantity'        => 'integer',
     ];
 
     public function product(): BelongsTo

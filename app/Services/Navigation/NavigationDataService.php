@@ -6,6 +6,7 @@ use App\Models\Cart;
 use App\Models\Compare;
 use App\Models\Conversation;
 use App\Models\Order;
+use App\Models\Product;         // ✅ جديد
 use App\Models\User;
 use App\Models\Wishlist;
 use Illuminate\Support\Facades\Cache;
@@ -22,24 +23,25 @@ class NavigationDataService
 
         if (!$user) {
             return [
-                'cart'      => 0,
-                'wishlist'  => 0,
-                'compare'   => 0,
-                'unread'    => 0,
-                'messages'  => 0,
-                'shipments' => 0,
+                'cart'         => 0,
+                'wishlist'     => 0,
+                'compare'      => 0,
+                'unread'       => 0,
+                'messages'     => 0,
+                'shipments'    => 0,
+                'missing_cost' => 0,   // ✅ جديد
             ];
         }
 
         return Cache::remember(
-            "nav.counts.v4.{$user->id}",   // ← v4 (مفتاح جديد)
+            "nav.counts.v5.{$user->id}",   // ← v5 (مفتاح جديد — يُجبر إعادة الحساب)
             5,
             fn () => $this->computeCounts($user)
         );
     }
 
     /* ═══════════════════════════════════════════════════════════════════
-       🧮 حساب العدادات — Laravel Notifications للـ unread
+       🧮 حساب العدادات
        ═══════════════════════════════════════════════════════════════════ */
     protected function computeCounts(User $user): array
     {
@@ -58,7 +60,7 @@ class NavigationDataService
         }
 
         // ═══════════════════════════════════════════════════════════
-        // ❤️ المفضلة — customer_id
+        // ❤️ المفضلة
         // ═══════════════════════════════════════════════════════════
         $wishlistCount = 0;
         if ($customer) {
@@ -73,7 +75,7 @@ class NavigationDataService
         }
 
         // ═══════════════════════════════════════════════════════════
-        // 🔄 المقارنة — customer_id
+        // 🔄 المقارنة
         // ═══════════════════════════════════════════════════════════
         $compareCount = 0;
         if ($customer) {
@@ -87,10 +89,8 @@ class NavigationDataService
         }
 
         // ═══════════════════════════════════════════════════════════
-        // 🔔 الإشعارات — ✅ Laravel Notifications (notifiable_*)
+        // 🔔 الإشعارات — Laravel Notifications
         // ═══════════════════════════════════════════════════════════
-        // لا نحتاج import أي Notification model
-        // $user->unreadNotifications() علاقة جاهزة من Notifiable trait
         $unread = 0;
         try {
             $unread = (int) $user->unreadNotifications()->count();
@@ -99,9 +99,8 @@ class NavigationDataService
         }
 
         // ═══════════════════════════════════════════════════════════
-        // 💬 الرسائل — Conversation (العدادات مخزّنة مسبقاً)
+        // 💬 الرسائل
         // ═══════════════════════════════════════════════════════════
-        // الموديل يحتوي على: unread_count_customer / unread_count_branch
         $messages = 0;
         if ($customer) {
             try {
@@ -110,9 +109,7 @@ class NavigationDataService
             } catch (\Throwable $e) {
                 Log::warning('[Nav] Messages failed', ['error' => $e->getMessage()]);
             }
-        }
-        // للفرع: بديل
-        elseif ($user->branch) {
+        } elseif ($user->branch) {
             try {
                 $messages = (int) Conversation::where('branch_id', $user->branch->id)
                     ->sum('unread_count_branch');
@@ -122,7 +119,7 @@ class NavigationDataService
         }
 
         // ═══════════════════════════════════════════════════════════
-        // 🚚 الشحنات — customer_id (Order)
+        // 🚚 الشحنات
         // ═══════════════════════════════════════════════════════════
         $shipments = 0;
         if ($customer) {
@@ -135,24 +132,54 @@ class NavigationDataService
             }
         }
 
+        // ═══════════════════════════════════════════════════════════
+        // 🏷️ منتجات بدون سعر تكلفة — للبائع فقط (تنبيه لإدارة الأسعار)
+        // ═══════════════════════════════════════════════════════════
+        $missingCost = 0;
+        if ($user->isBranch() && $user->branch) {
+            try {
+                $missingCost = (int) Product::where('branch_id', $user->branch->id)
+                    ->where(function ($q) {
+                        // (أ) منتج بسيط بدون متغيرات → cost_price مفقود
+                        $q->where(function ($sub) {
+                            $sub->whereDoesntHave('variants')
+                                ->where(function ($c) {
+                                    $c->whereNull('cost_price')->orWhere('cost_price', 0);
+                                });
+                        })
+                        // (ب) منتج بمتغيرات → متغير واحد على الأقل مفقود
+                        ->orWhereHas('variants', function ($v) {
+                            $v->where(function ($c) {
+                                $c->whereNull('cost_price')->orWhere('cost_price', 0);
+                            });
+                        });
+                    })
+                    ->count();
+            } catch (\Throwable $e) {
+                Log::warning('[Nav] MissingCost failed', ['error' => $e->getMessage()]);
+            }
+        }
+
         // ═══ تسجيل للتشخيص ═══
         Log::info('[Nav] Counts computed', [
-            'user_id'   => $user->id,
-            'cart'      => $cartCount,
-            'wishlist'  => $wishlistCount,
-            'compare'   => $compareCount,
-            'unread'    => $unread,
-            'messages'  => $messages,
-            'shipments' => $shipments,
+            'user_id'      => $user->id,
+            'cart'         => $cartCount,
+            'wishlist'     => $wishlistCount,
+            'compare'      => $compareCount,
+            'unread'       => $unread,
+            'messages'     => $messages,
+            'shipments'    => $shipments,
+            'missing_cost' => $missingCost,
         ]);
 
         return [
-            'cart'      => $cartCount,
-            'wishlist'  => $wishlistCount,
-            'compare'   => $compareCount,
-            'unread'    => $unread,
-            'messages'  => $messages,
-            'shipments' => $shipments,
+            'cart'         => $cartCount,
+            'wishlist'     => $wishlistCount,
+            'compare'      => $compareCount,
+            'unread'       => $unread,
+            'messages'     => $messages,
+            'shipments'    => $shipments,
+            'missing_cost' => $missingCost,   // ✅ جديد
         ];
     }
 
@@ -164,7 +191,7 @@ class NavigationDataService
         $userId ??= auth()->id();
         if (!$userId) return;
 
-        // ✅ احذف كل الإصدارات (v2, v3, v4)
+        Cache::forget("nav.counts.v5.{$userId}");   // ✅ جديد
         Cache::forget("nav.counts.v4.{$userId}");
         Cache::forget("nav.counts.v3.{$userId}");
         Cache::forget("nav.counts.v2.{$userId}");

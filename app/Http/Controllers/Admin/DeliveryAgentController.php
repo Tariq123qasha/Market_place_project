@@ -29,59 +29,202 @@ class DeliveryAgentController extends Controller
     // INDEX
     // ═══════════════════════════════════════════════════════════════
 
-    public function index(Request $request): View
-    {
-        // ✅ Pagination ديناميكي
-        $perPage = max(5, min(100, (int) $request->input('per_page', 20)));
+  public function index(Request $request)
+{
+    /*
+    |--------------------------------------------------------------------------
+    | 1. إعدادات الصفحة
+    |--------------------------------------------------------------------------
+    */
 
-        $agents = DeliveryAgent::query()
-            ->with(['user', 'branch.store', 'primaryWarehouse'])
-            ->when($request->filled('branch_id'),
-                fn ($q) => $q->where('branch_id', $request->input('branch_id')))
-            ->when($request->filled('status'),
-                fn ($q) => $q->where('status', $request->input('status')))
-            ->when($request->filled('kyc'),
-                fn ($q) => $q->where('kyc_status', $request->input('kyc')))
-            ->when($request->filled('agent_type'),
-                fn ($q) => $q->where('agent_type', $request->input('agent_type')))
-            ->when($request->filled('search'), function ($q) use ($request) {
-                $search = trim($request->input('search'));
-                $q->where(function ($sq) use ($search) {
-                    $sq->where('full_name', 'like', "%{$search}%")
-                       ->orWhere('employee_number', 'like', "%{$search}%")
-                       ->orWhere('phone', 'like', "%{$search}%")
-                       ->orWhere('national_id', 'like', "%{$search}%");
-                });
-            })
-            ->latest()
-            ->paginate($perPage)
-            ->withQueryString();
+    $perPage = max(5, min(100, (int) $request->input('per_page', 20)));
 
-        // ✅ إحصائيات باستعلام واحد
-        $stats = DeliveryAgent::selectRaw("
-            COUNT(*) as total,
-            SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) as active,
-            SUM(CASE WHEN presence = ? AND in_shift = 1 THEN 1 ELSE 0 END) as online,
-            SUM(CASE WHEN kyc_status = ? THEN 1 ELSE 0 END) as pending_kyc
-        ", [
+    /*
+    |--------------------------------------------------------------------------
+    | 2. الاستعلام الأساسي والفلاتر
+    |--------------------------------------------------------------------------
+    */
+
+    $query = DeliveryAgent::query()
+        ->when($request->filled('agent_id'), function ($q) use ($request) {
+            $q->whereKey((int) $request->input('agent_id'));
+        })
+        ->when($request->filled('branch_id'), function ($q) use ($request) {
+            $q->where('branch_id', $request->input('branch_id'));
+        })
+        ->when($request->filled('status'), function ($q) use ($request) {
+            $q->where('status', $request->input('status'));
+        })
+        ->when($request->filled('kyc'), function ($q) use ($request) {
+            $q->where('kyc_status', $request->input('kyc'));
+        })
+        ->when($request->filled('search'), function ($q) use ($request) {
+            $search = trim($request->input('search'));
+
+            $q->where(function ($sq) use ($search) {
+                $sq->where('full_name', 'like', "%{$search}%")
+                    ->orWhere('employee_number', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhere('national_id', 'like', "%{$search}%");
+            });
+        });
+
+    /*
+    |--------------------------------------------------------------------------
+    | 3. جلب المندوبين للجدول
+    |--------------------------------------------------------------------------
+    */
+
+    $agents = (clone $query)
+        ->with([
+            'user:id,avatar_url',
+            'branch.store',
+            'primaryWarehouse',
+        ])
+        ->latest()
+        ->paginate($perPage)
+        ->withQueryString();
+
+    /*
+    |--------------------------------------------------------------------------
+    | 4. الإحصائيات والمخططات باستعلام تجميعي واحد
+    |--------------------------------------------------------------------------
+    */
+
+    $statusLabels = [
+        'active'      => 'نشط',
+        'pending'     => 'قيد المراجعة',
+        'suspended'   => 'موقوف',
+        'on_leave'    => 'في إجازة',
+        'blacklisted' => 'محظور',
+        'terminated'  => 'منتهي',
+    ];
+
+    $aggregates = (clone $query)
+        ->reorder()
+        ->selectRaw('
+            status,
+            COUNT(*) AS total,
+            SUM(CASE WHEN status = ? THEN 1 ELSE 0 END) AS active_count,
+            SUM(CASE WHEN presence = ? AND in_shift = 1 THEN 1 ELSE 0 END) AS online_count,
+            SUM(CASE WHEN kyc_status = ? THEN 1 ELSE 0 END) AS pending_kyc_count
+        ', [
             AgentStatus::ACTIVE->value,
             'online',
             'pending',
-        ])->first()->toArray();
+        ])
+        ->groupBy('status')
+        ->get();
 
-        $stats = [
-            'total'       => (int) ($stats['total'] ?? 0),
-            'active'      => (int) ($stats['active'] ?? 0),
-            'online'      => (int) ($stats['online'] ?? 0),
-            'pending_kyc' => (int) ($stats['pending_kyc'] ?? 0),
-        ];
+    /*
+    |--------------------------------------------------------------------------
+    | 5. تجهيز الإحصائيات
+    |--------------------------------------------------------------------------
+    */
 
-      $branches = Branch::where('status', 'active')
-    ->with(['user:id,first_name,last_name', 'store:id,branch_id,name']) // ✅ إضافة branch_id
-    ->get(['id', 'user_id']);
+    $stats = [
+        'total'       => 0,
+        'active'      => 0,
+        'online'      => 0,
+        'pending_kyc' => 0,
+    ];
 
-        return view('admin.delivery.agents.index', compact('agents', 'stats', 'branches'));
+    $statusChartData = [];
+
+    foreach ($aggregates as $item) {
+
+        $statusValue = $item->status instanceof AgentStatus
+            ? $item->status->value
+            : (string) $item->status;
+
+        $total = (int) $item->total;
+
+        $stats['total'] += $total;
+        $stats['active'] += (int) $item->active_count;
+        $stats['online'] += (int) $item->online_count;
+        $stats['pending_kyc'] += (int) $item->pending_kyc_count;
+
+        if ($total > 0) {
+            $statusChartData[] = [
+                'name'  => $statusLabels[$statusValue] ?? $statusValue,
+                'value' => $total,
+            ];
+        }
     }
+
+    $chartData = [
+        'status' => $statusChartData,
+    ];
+
+    /*
+    |--------------------------------------------------------------------------
+    | 6. استجابة AJAX
+    |--------------------------------------------------------------------------
+    |
+    | لا نحتاج إلى تحميل قوائم الفروع والمندوبين في طلبات AJAX.
+    | هذا يقلل الاستعلامات والبيانات غير الضرورية عند تغيير الفلاتر.
+    |
+    */
+
+    if ($request->ajax() || $request->expectsJson()) {
+
+        return response()->json([
+            'html'      => view(
+                'admin.delivery.agents._table',
+                compact('agents')
+            )->render(),
+
+            'stats'     => $stats,
+
+            'chartData' => $chartData,
+        ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | 7. الفروع الخاصة بمكوّن SmartSelect
+    |--------------------------------------------------------------------------
+    */
+
+    $searchableBranches = Branch::query()
+        ->where('status', 'active')
+        ->with('store:id,branch_id,name')
+        ->get(['id'])
+        ->map(fn ($branch) => [
+            'id'   => (string) $branch->id,
+            'name' => $branch->store?->name ?? 'فرع #' . $branch->id,
+        ])
+        ->toArray();
+
+    /*
+    |--------------------------------------------------------------------------
+    | 8. المندوبون الخاصة بمكوّن SmartSelect
+    |--------------------------------------------------------------------------
+    */
+
+    $searchableAgents = DeliveryAgent::query()
+        ->orderBy('full_name')
+        ->get(['id', 'full_name'])
+        ->map(fn ($agent) => [
+            'id'   => (string) $agent->id,
+            'name' => $agent->full_name,
+        ])
+        ->toArray();
+
+    /*
+    |--------------------------------------------------------------------------
+    | 9. عرض الصفحة
+    |--------------------------------------------------------------------------
+    */
+
+    return view('admin.delivery.agents.index', compact(
+        'agents',
+        'stats',
+        'chartData',
+        'searchableBranches',
+        'searchableAgents'
+    ));
+}
 
     // ═══════════════════════════════════════════════════════════════
     // CREATE
@@ -341,27 +484,61 @@ $branches = Branch::query()
     // DESTROY
     // ═══════════════════════════════════════════════════════════════
 
-    public function destroy(DeliveryAgent $agent): RedirectResponse
-    {
-        try {
-            $this->agentService->delete($agent);
+   public function destroy(Request $request, DeliveryAgent $agent): JsonResponse|RedirectResponse
+{
+try {
+$agentId = $agent->id;
 
-            return redirect()
-                ->route('admin.delivery.agents.index')
-                ->with('success', '✅ تم حذف المندوب');
+    $this->agentService->delete($agent);
 
-        } catch (\DomainException $e) {
-            return back()->with('error', $e->getMessage());
+    Log::info('Delivery agent deleted successfully', [
+        'agent_id' => $agentId,
+        'admin_id' => auth()->id(),
+    ]);
 
-        } catch (\Throwable $e) {
-            Log::error('Agent delete failed', [
-                'agent_id' => $agent->id,
-                'error'    => $e->getMessage(),
-            ]);
-
-            return back()->with('error', 'فشل الحذف: ' . $e->getMessage());
-        }
+    if ($request->expectsJson() || $request->ajax()) {
+        return response()->json([
+            'success' => true,
+            'message' => 'تم حذف المندوب بنجاح.',
+            'agent_id' => $agentId,
+        ]);
     }
+
+    return redirect()
+        ->route('admin.delivery.agents.index')
+        ->with('success', 'تم حذف المندوب بنجاح.');
+
+} catch (\DomainException $e) {
+
+    if ($request->expectsJson() || $request->ajax()) {
+        return response()->json([
+            'success' => false,
+            'message' => $e->getMessage(),
+        ], 422);
+    }
+
+    return back()->with('error', $e->getMessage());
+
+} catch (\Throwable $e) {
+
+    Log::error('Agent delete failed', [
+        'agent_id' => $agent->id,
+        'admin_id' => auth()->id(),
+        'error' => $e->getMessage(),
+        'trace' => $e->getTraceAsString(),
+    ]);
+
+    if ($request->expectsJson() || $request->ajax()) {
+        return response()->json([
+            'success' => false,
+            'message' => 'حدث خطأ أثناء حذف المندوب.',
+        ], 500);
+    }
+
+    return back()->with('error', 'فشل حذف المندوب.');
+}
+
+}
 
     // ═══════════════════════════════════════════════════════════════
     // AJAX: Branch Data

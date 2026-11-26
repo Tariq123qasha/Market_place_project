@@ -15,11 +15,75 @@ class BrandController extends Controller
         protected BrandService $brandService
     ) {}
 
-    public function index(): View
+    public function index(Request $request)
     {
-        $brands = Brand::orderBy('position')->paginate(20);
-        return view('admin.brands.index', compact('brands'));
+        $query = Brand::withCount('products');
+
+        // 1. الفلاتر
+        if ($request->filled('search')) {
+            $query->where('id', $request->search); // البحث بالـ ID
+        }
+        if ($request->filled('is_featured')) {
+            $query->where('is_featured', $request->is_featured === '1');
+        }
+        if ($request->filled('is_active')) {
+            $query->where('is_active', $request->is_active === '1');
+        }
+
+        $brands = (clone $query)->orderBy('position')->paginate(20);
+
+        // القائمة للبحث
+        $searchableBrands = Brand::select('id', 'name')
+            ->orderBy('name')
+            ->get()
+            ->map(fn($b) => ['id' => (string) $b->id, 'name' => $b->name])
+            ->toArray();
+
+        // 2. الإحصائيات
+        $stats = [
+            'total'    => (clone $query)->count(),
+            'active'   => (clone $query)->where('is_active', true)->count(),
+            'featured' => (clone $query)->where('is_featured', true)->count(),
+            'inactive' => (clone $query)->where('is_active', false)->count(),
+        ];
+
+        // 3. المخططات
+        $chartData = [
+            'status' => [
+                ['name' => 'نشط', 'value' => $stats['active'], 'itemStyle' => ['color' => '#10b981']],
+                ['name' => 'غير نشط', 'value' => $stats['inactive'], 'itemStyle' => ['color' => '#f43f5e']],
+            ]
+        ];
+
+        // 4. استجابة AJAX
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'html'      => view('admin.brands._table', compact('brands'))->render(),
+                'stats'     => $stats,
+                'chartData' => $chartData,
+            ]);
+        }
+
+        return view('admin.brands.index', compact('brands', 'stats', 'chartData', 'searchableBrands'));
     }
+
+    public function show(Brand $brand): View
+    {
+        $brand->loadCount('products');
+        return view('admin.brands.show', compact('brand'));
+    }
+
+// تحديث دالة الحذف
+public function destroy(Request $request, Brand $brand)
+{
+    $this->brandService->delete($brand);
+
+    if ($request->ajax() || $request->expectsJson()) {
+        return response()->json(['success' => true, 'message' => 'تم حذف العلامة التجارية بنجاح']);
+    }
+
+    return redirect()->route('admin.brands.index')->with('success', 'تم حذف العلامة التجارية بنجاح');
+}
 
     public function create(): View
     {
@@ -83,12 +147,4 @@ class BrandController extends Controller
             ->with('success', 'تم تحديث العلامة التجارية بنجاح');
     }
 
-    public function destroy(Brand $brand): RedirectResponse
-    {
-        $this->brandService->delete($brand);
-
-        return redirect()
-            ->route('admin.brands.index')
-            ->with('success', 'تم حذف العلامة التجارية بنجاح');
-    }
 }

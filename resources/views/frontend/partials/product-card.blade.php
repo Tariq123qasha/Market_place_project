@@ -152,64 +152,45 @@
                 </span>
             @endif
         </div>
+{{-- ═══════════════════════════════════════════════════════════ --}}
+{{-- ⭐ Action Buttons — المفضلة والمقارنة                       --}}
+{{-- ═══════════════════════════════════════════════════════════ --}}
+<div class="absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 lg:top-3 lg:left-3 z-20 flex flex-col gap-1 sm:gap-1.5 lg:gap-2">
 
-        {{-- ═══════════════════════════════════════════════════════════ --}}
-        {{-- ⭐ Action Buttons — ظاهرة دائماً على كل الأجهزة            --}}
-        {{-- ✅ محدّث: type="submit" + form="..." ليعمل مع LiveBadges   --}}
-        {{-- ═══════════════════════════════════════════════════════════ --}}
-        <div class="absolute top-1.5 left-1.5 sm:top-2.5 sm:left-2.5 lg:top-3 lg:left-3 z-20 flex flex-col gap-1 sm:gap-1.5 lg:gap-2">
+    {{-- ❤️ زر المفضلة --}}
+    <button type="submit"
+            form="wishlist-form-{{ $productId }}"
+            class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-100 flex items-center justify-center text-gray-600 hover:text-red-500 hover:bg-red-50 hover:scale-110 active:scale-95 transition"
+            title="إضافة للمفضلة">
+        <i class="far fa-heart text-[11px] sm:text-xs lg:text-sm"></i>
+    </button>
 
-            {{-- ❤️ زر المفضلة --}}
-            <button type="submit"
-                    form="wishlist-form-{{ $productId }}"
-                    class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-100 flex items-center justify-center text-gray-600 hover:text-red-500 hover:bg-red-50 hover:scale-110 active:scale-95 transition"
-                    title="إضافة للمفضلة">
-                <i class="far fa-heart text-[11px] sm:text-xs lg:text-sm"></i>
-            </button>
-            <form id="wishlist-form-{{ $productId }}"
-                  action="{{ route('wishlist.toggle', $product) }}"
-                  method="POST"
-                  class="hidden">
-                @csrf
-                @if($firstVariant)
-                    <input type="hidden" name="variant_id" value="{{ $firstVariant->id }}">
-                @endif
-            </form>
+    <form id="wishlist-form-{{ $productId }}"
+          action="{{ route('wishlist.toggle', $product) }}"
+          method="POST"
+          class="hidden">
+        @csrf
+        @if($firstVariant)
+            <input type="hidden" name="variant_id" value="{{ $firstVariant->id }}">
+        @endif
+    </form>
 
-            {{-- 🔄 زر المقارنة --}}
-            <button type="submit"
-                    form="compare-form-{{ $productId }}"
-                    class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-100 flex items-center justify-center text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 hover:scale-110 active:scale-95 transition"
-                    title="إضافة للمقارنة">
-                <i class="fas fa-exchange-alt text-[10px] sm:text-xs lg:text-sm"></i>
-            </button>
-            <form id="compare-form-{{ $productId }}"
-                  action="{{ route('compare.toggle', $product) }}"
-                  method="POST"
-                  class="hidden">
-                @csrf
-            </form>
+    {{-- 🔄 زر المقارنة --}}
+    <button type="submit"
+            form="compare-form-{{ $productId }}"
+            class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-100 flex items-center justify-center text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 hover:scale-110 active:scale-95 transition"
+            title="إضافة للمقارنة">
+        <i class="fas fa-exchange-alt text-[10px] sm:text-xs lg:text-sm"></i>
+    </button>
 
-            {{-- 🛒 زر السلة السريع — على الجوال فقط --}}
-            @if(!$isOutOfStock)
-                <button type="submit"
-                        form="cart-quick-form-{{ $productId }}"
-                        class="w-7 h-7 sm:w-8 sm:h-8 lg:hidden rounded-full bg-indigo-600 text-white shadow-md flex items-center justify-center hover:bg-indigo-700 hover:scale-110 active:scale-95 transition"
-                        title="أضف للسلة">
-                    <i class="fas fa-cart-plus text-[11px] sm:text-xs"></i>
-                </button>
-                <form id="cart-quick-form-{{ $productId }}"
-                      action="{{ route('cart.add', $product) }}"
-                      method="POST"
-                      class="hidden">
-                    @csrf
-                    <input type="hidden" name="quantity" value="1">
-                    @if($firstVariant)
-                        <input type="hidden" name="variant_id" value="{{ $firstVariant->id }}">
-                    @endif
-                </form>
-            @endif
-        </div>
+    <form id="compare-form-{{ $productId }}"
+          action="{{ route('compare.toggle', $product) }}"
+          method="POST"
+          class="hidden">
+        @csrf
+    </form>
+
+</div>
 
         {{-- ═══ Out of stock overlay ═══ --}}
         @if($isOutOfStock)
@@ -220,24 +201,30 @@
                 </div>
             </div>
         @endif
+{{-- ═══ Quick Add — Desktop فقط ═══ --}}
+@if(!$isOutOfStock)
+    <div class="hidden lg:block absolute bottom-0 left-0 right-0 p-3 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all duration-300 z-20">
 
-        {{-- ═══ Quick Add — Desktop فقط ═══ --}}
-        @if(!$isOutOfStock)
-            <div class="hidden lg:block absolute bottom-0 left-0 right-0 p-3 opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0 transition-all duration-300 z-20">
-                <form action="{{ route('cart.add', $product) }}" method="POST">
-                    @csrf
-                    <input type="hidden" name="quantity" value="1">
-                    @if($firstVariant)
-                        <input type="hidden" name="variant_id" value="{{ $firstVariant->id }}">
-                    @endif
-                    <button type="submit"
-                            class="w-full py-2.5 bg-gradient-to-l from-indigo-600 to-purple-600 text-white text-sm font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition">
-                        <i class="fas fa-cart-plus"></i>
-                        <span>أضف للسلة</span>
-                    </button>
-                </form>
-            </div>
+        @if($product->has_variants)
+            <a href="{{ $productUrl }}"
+               class="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition">
+                <i class="fas fa-sliders-h"></i>
+                <span>اختر الخيارات</span>
+            </a>
+        @else
+            <form action="{{ route('cart.add', $product) }}" method="POST">
+                @csrf
+                <input type="hidden" name="quantity" value="1">
+                <button type="submit"
+                        class="w-full py-2.5 bg-gradient-to-l from-indigo-600 to-purple-600 text-white text-sm font-bold rounded-xl shadow-lg flex items-center justify-center gap-2 transition">
+                    <i class="fas fa-cart-plus"></i>
+                    <span>أضف للسلة</span>
+                </button>
+            </form>
         @endif
+
+    </div>
+@endif
     </div>
 
     {{-- ═══════════════════════════════════════════════════════════ --}}
@@ -314,36 +301,43 @@
                 @endif
             </div>
         @endif
+{{-- ═══ Price + Cart (bottom) ═══ --}}
+<div class="mt-auto flex items-end justify-between gap-1 sm:gap-2 pt-2 sm:pt-3 border-t border-gray-50">
 
-        {{-- ═══ Price + Cart (bottom) ═══ --}}
-        <div class="mt-auto flex items-end justify-between gap-1 sm:gap-2 pt-2 sm:pt-3 border-t border-gray-50">
+    <div class="flex flex-col min-w-0">
+        <span class="text-xs sm:text-base lg:text-lg font-black text-gray-900 leading-none">
+            {{ number_format($price, $price == floor($price) ? 0 : 2) }}
+            <span class="text-[9px] sm:text-[11px] lg:text-xs font-medium text-gray-500">ر.س</span>
+        </span>
+        @if($showCompare)
+            <span class="text-[9px] sm:text-[10px] lg:text-xs text-gray-400 line-through mt-0.5">
+                {{ number_format($comparePrice, $comparePrice == floor($comparePrice) ? 0 : 2) }}
+            </span>
+        @endif
+    </div>
 
-            <div class="flex flex-col min-w-0">
-                <span class="text-xs sm:text-base lg:text-lg font-black text-gray-900 leading-none">
-                    {{ number_format($price, $price == floor($price) ? 0 : 2) }}
-                    <span class="text-[9px] sm:text-[11px] lg:text-xs font-medium text-gray-500">ر.س</span>
-                </span>
-                @if($showCompare)
-                    <span class="text-[9px] sm:text-[10px] lg:text-xs text-gray-400 line-through mt-0.5">
-                        {{ number_format($comparePrice, $comparePrice == floor($comparePrice) ? 0 : 2) }}
-                    </span>
-                @endif
-            </div>
+    @if(!$isOutOfStock)
 
-            @if(!$isOutOfStock)
-                <form action="{{ route('cart.add', $product) }}" method="POST">
-                    @csrf
-                    <input type="hidden" name="quantity" value="1">
-                    @if($firstVariant)
-                        <input type="hidden" name="variant_id" value="{{ $firstVariant->id }}">
-                    @endif
-                    <button type="submit"
-                            class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-md sm:rounded-lg lg:rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-md flex items-center justify-center transition active:scale-95">
-                        <i class="fas fa-cart-plus text-[9px] sm:text-[10px] lg:text-xs"></i>
-                    </button>
-                </form>
-            @endif
-        </div>
+        @if($product->has_variants)
+            <a href="{{ $productUrl }}"
+               class="px-2 sm:px-3 h-7 sm:h-8 lg:h-9 rounded-md sm:rounded-lg lg:rounded-xl bg-amber-500 hover:bg-amber-600 text-white shadow-md flex items-center justify-center gap-1 sm:gap-1.5 transition active:scale-95 whitespace-nowrap"
+               title="اختر خيارات المنتج">
+                <i class="fas fa-sliders-h text-[9px] sm:text-[10px] lg:text-xs"></i>
+                <span class="text-[9px] sm:text-[10px] lg:text-xs font-bold">اختر الخيارات</span>
+            </a>
+        @else
+            <form action="{{ route('cart.add', $product) }}" method="POST">
+                @csrf
+                <input type="hidden" name="quantity" value="1">
+                <button type="submit"
+                        class="w-7 h-7 sm:w-8 sm:h-8 lg:w-9 lg:h-9 rounded-md sm:rounded-lg lg:rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white shadow-md flex items-center justify-center transition active:scale-95">
+                    <i class="fas fa-cart-plus text-[9px] sm:text-[10px] lg:text-xs"></i>
+                </button>
+            </form>
+        @endif
+
+    @endif
+</div>
     </div>
 </div>
 
@@ -428,17 +422,17 @@
 
             const data = await res.json();
 
-  if (res.ok && data.success) {
-    showToast(data.message || 'تمت الإضافة بنجاح', 'success');
+            if (res.ok && data.success) {
+                showToast(data.message || 'تمت الإضافة بنجاح', 'success');
 
-    // ✅ Hook مركزي — كل شيء يستمع
-    if (window.BadgeBus) {
-        if (data.counts) window.BadgeBus.emit(data.counts);
-        else window.BadgeBus.invalidate();
-    } else if (window.LiveBadges?.refresh) {
-        window.LiveBadges.refresh();
-    }
-}
+                // ✅ Hook مركزي — كل شيء يستمع
+                if (window.BadgeBus) {
+                    if (data.counts) window.BadgeBus.emit(data.counts);
+                    else window.BadgeBus.invalidate();
+                } else if (window.LiveBadges?.refresh) {
+                    window.LiveBadges.refresh();
+                }
+            }
         } catch (err) {
             console.error('Cart AJAX error:', err);
             showToast('تعذّر الاتصال بالخادم', 'error');
@@ -456,7 +450,9 @@
        🔗 ربط النماذج (مرة واحدة لكل نموذج)
        ───────────────────────────────────────────────────── */
     function bindCartForms() {
-        document.querySelectorAll('form[action*="/cart/add"]').forEach(form => {
+        document.querySelectorAll(
+    'form[action*="/cart/add"]:not([data-no-cart-ajax])'
+).forEach(form => {
             if (form.dataset.cartBound === '1') return;
             form.dataset.cartBound = '1';
 

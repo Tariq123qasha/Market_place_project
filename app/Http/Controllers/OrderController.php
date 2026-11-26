@@ -6,11 +6,15 @@ use App\Models\Order;
 use App\Services\CartService;
 use App\Services\OrderService;
 use App\Services\PaymentService;
+use App\Services\Navigation\NavigationDataService;
 use App\Services\SettingsService;
 use App\Services\ShippingCalculator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
+
 use Illuminate\View\View;
 
 class OrderController extends Controller
@@ -310,88 +314,128 @@ class OrderController extends Controller
     return view('orders.show', compact('order'));
 }
 
-    /**
-     * ✅ إلغاء الطلب — محدّث مع تسجيل شامل ومعالجة كاملة
-     */
-   public function cancel(Request $request, Order $order): RedirectResponse
+  /**
+ * ✅ إلغاء الطلب
+ */
+public function cancel(Request $request, Order $order): RedirectResponse|\Illuminate\Http\JsonResponse
 {
-    // ✅ Logging للتشخيص
-    Log::warning('🚨 OrderController::cancel CALLED', [
-        'order_id'     => $order->id,
-        'order_number' => $order->order_number,
-        'order_status' => $order->status,
-        'payment_status' => $order->payment_status,
-        'user_id'      => auth()->id(),
-        'reason'       => $request->input('reason'),
-    ]);
-
-    // ✅ التحقق من الملكية
     if ($order->customer_id !== auth()->user()->customer?->id) {
-        Log::warning('❌ Cancel: Not owner');
+        if ($request->expectsJson()) return response()->json(['success' => false, 'message' => 'غير مصرح'], 403);
         abort(403);
     }
 
-    // ✅ حالات قابلة للإلغاء
     $cancellableStates = ['pending_payment', 'pending', 'confirmed', 'processing'];
-
     if (!in_array($order->status, $cancellableStates)) {
-        Log::warning('❌ Cancel: Not cancellable', ['status' => $order->status]);
-        return back()->with('error', "لا يمكن إلغاء الطلب في حالته الحالية ({$order->status})");
-    }
-
-    // ✅ تحقق: هل هناك طلبات فرعية قابلة للإلغاء؟
-    $cancellableSubOrders = $order->subOrders()
-        ->whereNotIn('status', ['cancelled', 'delivered', 'returned', 'refunded'])
-        ->count();
-
-    if ($cancellableSubOrders === 0) {
-        Log::warning('❌ Cancel: No cancellable sub-orders');
-        return back()->with('error', 'لا توجد طلبات فرعية قابلة للإلغاء');
+        $msg = "لا يمكن إلغاء الطلب في حالته الحالية ({$order->status})";
+        return $request->expectsJson() ? response()->json(['success' => false, 'message' => $msg], 422) : back()->with('error', $msg);
     }
 
     try {
-        Log::warning('✅ Calling OrderService::cancelOrder...', ['order_id' => $order->id]);
-
         $this->orderService->cancelOrder($order, $request->input('reason'));
-
         $order->refresh();
 
-        Log::warning('✅ cancelOrder RETURNED', [
-            'order_id'     => $order->id,
-            'new_status'   => $order->status,
-            'payment_status' => $order->payment_status,
-        ]);
+        NavigationDataService::bustCache();
+        \Illuminate\Support\Facades\Cache::forget("nav.menu.v4." . auth()->id());
 
-        return back()->with('success', 'تم إلغاء الطلب بنجاح. سيتم استرداد المبلغ إلى حسابك خلال 3-5 أيام عمل.');
+        $msg = 'تم إلغاء الطلب بنجاح. سيتم استرداد المبلغ إلى حسابك خلال 3-5 أيام عمل.';
 
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $msg,
+                'counts'  => app(NavigationDataService::class)->getCounts(auth()->user()),
+            ]);
+        }
+        return back()->with('success', $msg);
     } catch (\Throwable $e) {
-        Log::error('❌ Cancel FAILED', [
-            'order_id' => $order->id,
-            'error'    => $e->getMessage(),
-            'file'     => $e->getFile(),
-            'line'     => $e->getLine(),
-            'trace'    => $e->getTraceAsString(),
-        ]);
+        \Illuminate\Support\Facades\Log::error('❌ Cancel FAILED', ['order_id' => $order->id, 'error' => $e->getMessage()]);
+        $msg = 'حدث خطأ أثناء الإلغاء: ' . $e->getMessage();
+        return $request->expectsJson() ? response()->json(['success' => false, 'message' => $msg], 500) : back()->with('error', $msg);
+    }
+}
 
-        return back()->with('error', 'حدث خطأ أثناء الإلغاء: ' . $e->getMessage());
+/**
+ * ✅ إعادة الطلب
+ */
+public function reorder(Request $request, Order $order): RedirectResponse|\Illuminate\Http\JsonResponse
+{
+    if ($order->customer_id !== auth()->user()->customer?->id) {
+        if ($request->expectsJson()) return response()->json(['success' => false, 'message' => 'غير مصرح'], 403);
+        abort(403);
+    }
+
+    $reorderableStatuses = ['delivered', 'returned', 'refunded', 'partially_refunded', 'cancelled'];
+    if (!in_array($order->status, $reorderableStatuses)) {
+        $msg = 'لا يمكن إعادة هذا الطلب في حالته الحالية';
+        return $request->expectsJson() ? response()->json(['success' => false, 'message' => $msg], 422) : back()->with('error', $msg);
+    }
+
+    try {
+        $cart = $this->cartService->getCart();
+        $addedCount = 0;
+        $skippedCount = 0;
+
+        foreach ($order->items as $item) {
+            if (!$item->product || $item->product->status !== 'active') {
+                $skippedCount++;
+                continue;
+            }
+            $available = $item->variant?->quantity ?? $item->product->stock_quantity ?? 0;
+            if ($available <= 0) {
+                $skippedCount++;
+                continue;
+            }
+            try {
+                $this->cartService->addItem($item->product, $item->variant, $item->quantity);
+                $addedCount++;
+            } catch (\Throwable $e) {
+                $skippedCount++;
+            }
+        }
+
+        $msg = "تم إضافة {$addedCount} منتج إلى السلة";
+        if ($skippedCount > 0) {
+            $msg .= " (تم تخطي {$skippedCount} منتج غير متوفر)";
+        }
+
+        NavigationDataService::bustCache();
+        \Illuminate\Support\Facades\Cache::forget("nav.menu.v4." . auth()->user()->id);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success'  => true,
+                'message'  => $msg,
+                'redirect' => route('cart.index'),
+                'counts'   => app(NavigationDataService::class)->getCounts(auth()->user()),
+            ]);
+        }
+        return redirect()->route('cart.index')->with('success', $msg);
+    } catch (\Throwable $e) {
+        \Illuminate\Support\Facades\Log::error('❌ Reorder FAILED', ['order_id' => $order->id, 'error' => $e->getMessage()]);
+        $msg = 'فشل إعادة الطلب: ' . $e->getMessage();
+        return $request->expectsJson() ? response()->json(['success' => false, 'message' => $msg], 500) : back()->with('error', $msg);
     }
 }
 /**
  * ✅ تنزيل فاتورة الطلب
  */
-public function downloadInvoice(Order $order): \Symfony\Component\HttpFoundation\BinaryFileResponse|RedirectResponse
+/**
+ * ✅ تنزيل فاتورة الطلب
+ */
+/**
+ * ✅ تنزيل فاتورة الطلب (مُحسّن للتعامل مع Storage)
+ */
+public function downloadInvoice(Order $order): \Symfony\Component\HttpFoundation\StreamedResponse|RedirectResponse
 {
-    // ✅ التحقق من الملكية
     if ($order->customer_id !== auth()->user()->customer?->id && !auth()->user()->isAdmin()) {
         abort(403);
     }
 
-    // ✅ ابحث عن أول فاتورة في الطلب
     $document = \App\Models\OrderDocument::where('order_id', $order->id)
         ->where('type', 'invoice')
         ->first();
 
-    // ✅ إن لم توجد → أنشئها
+    // إذا لم تكن الفاتورة موجودة، قم بإنشائها
     if (!$document) {
         try {
             $subOrder = $order->subOrders()->first();
@@ -401,94 +445,39 @@ public function downloadInvoice(Order $order): \Symfony\Component\HttpFoundation
                 return back()->with('error', 'لا توجد طلبات فرعية لإنشاء الفاتورة');
             }
         } catch (\Throwable $e) {
-            Log::error('Invoice generation failed', [
-                'order_id' => $order->id,
-                'error'    => $e->getMessage(),
-            ]);
+            Log::error('Invoice generation failed', ['order_id' => $order->id, 'error' => $e->getMessage()]);
             return back()->with('error', 'فشل توليد الفاتورة: ' . $e->getMessage());
         }
     }
 
-    // ✅ تحقق من وجود الملف
-    $filePath = public_path('storage/' . str_replace('storage/', '', $document->file_url));
+    // استخراج اسم الملف أو المسار من الرابط
+    $fileUrl = $document->file_url;
+    
+    // تنظيف الرابط للحصول على المسار النسبي داخل storage
+    $relativePath = parse_url($fileUrl, PHP_URL_PATH);
+    $relativePath = preg_replace('#^/?(storage/)?#', '', $relativePath);
+    
+    // محاولة إيجاد الملف في مجلد public أو مجلد invoices
+    $possiblePaths = [
+        $relativePath, 
+        'invoices/' . basename($fileUrl),
+        str_replace('public/', '', $relativePath)
+    ];
 
-    if (!file_exists($filePath)) {
-        return back()->with('error', 'ملف الفاتورة غير موجود');
+    foreach ($possiblePaths as $path) {
+        if (Storage::disk('public')->exists($path)) {
+            return Storage::disk('public')->download($path, $document->file_name ?? 'invoice.pdf');
+        }
     }
 
-    return response()->download($filePath, $document->file_name);
-}
-    /**
-     * إعادة الطلب.
-     */
-    public function reorder(Order $order): RedirectResponse
-{
-    // ✅ التحقق من الملكية
-    if ($order->customer_id !== auth()->user()->customer?->id) {
-        abort(403);
-    }
-
-    // ✅ Logging
-    Log::info('🔄 OrderController::reorder', [
+    // إذا وصلنا هنا، الملف مفقود فعلاً من السيرفر
+    Log::error('Invoice file completely missing on disk', [
         'order_id' => $order->id,
-        'status'   => $order->status,
+        'file_url' => $fileUrl,
+        'tried_paths' => $possiblePaths
     ]);
-
-    // ✅ تحقق: هل الطلب قابل لإعادة الطلب؟
-    $reorderableStatuses = ['delivered', 'returned', 'refunded', 'partially_refunded', 'cancelled'];
-
-    if (!in_array($order->status, $reorderableStatuses)) {
-        return back()->with('error', 'لا يمكن إعادة هذا الطلب في حالته الحالية');
-    }
-
-    try {
-        $cart = $this->cartService->getCart();
-        $addedCount = 0;
-        $skippedCount = 0;
-
-        foreach ($order->items as $item) {
-            // ✅ تحقق من أن المنتج لا يزال نشطاً
-            if (!$item->product || $item->product->status !== 'active') {
-                $skippedCount++;
-                continue;
-            }
-
-            // ✅ تحقق من توفر المخزون
-            $available = $item->variant?->quantity ?? $item->product->stock_quantity ?? 0;
-            if ($available <= 0) {
-                $skippedCount++;
-                continue;
-            }
-
-            try {
-                $this->cartService->addItem(
-                    $item->product,
-                    $item->variant,
-                    $item->quantity
-                );
-                $addedCount++;
-            } catch (\Throwable $e) {
-                Log::warning("فشل إضافة منتج للسلة عند reorder", [
-                    'product_id' => $item->product_id,
-                    'error'      => $e->getMessage(),
-                ]);
-                $skippedCount++;
-            }
-        }
-
-        $message = "تم إضافة {$addedCount} منتج إلى السلة";
-        if ($skippedCount > 0) {
-            $message .= " (تم تخطي {$skippedCount} منتج غير متوفر)";
-        }
-
-        return redirect()->route('cart.index')->with('success', $message);
-
-    } catch (\Throwable $e) {
-        Log::error('❌ Reorder FAILED', [
-            'order_id' => $order->id,
-            'error'    => $e->getMessage(),
-        ]);
-        return back()->with('error', 'فشل إعادة الطلب: ' . $e->getMessage());
-    }
+    
+    return back()->with('error', 'عذراً، ملف الفاتورة غير موجود في التخزين. يرجى التواصل مع الدعم الفني.');
 }
+  
 }

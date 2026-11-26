@@ -20,57 +20,130 @@ class OrderManagementController extends Controller
     /**
      * عرض جميع الطلبات مع فلترة متقدمة.
      */
-    public function index(Request $request): View
-    {
-        $orders = Order::with(['customer.user', 'subOrders.branch.store'])
-            ->when($request->status, fn($q) => $q->where('status', $request->status))
-            ->when($request->payment_status, fn($q) => $q->where('payment_status', $request->payment_status))
-            ->when($request->date_from, fn($q) => $q->whereDate('created_at', '>=', $request->date_from))
-            ->when($request->date_to, fn($q) => $q->whereDate('created_at', '<=', $request->date_to))
-            ->when($request->branch_id, function ($q) use ($request) {
-                $q->whereHas('subOrders', fn($sq) => $sq->where('branch_id', $request->branch_id));
-            })
-            ->when($request->search, function ($q) use ($request) {
-                $q->where('order_number', 'like', "%{$request->search}%")
-                  ->orWhereHas('customer.user', fn($sq) => $sq->where('email', 'like', "%{$request->search}%"));
-            })
-            ->latest()
-            ->paginate(20);
+   public function index(Request $request)
+{
+    // 1. بناء الاستعلام (مع Eager Loading لمنع N+1)
+    $query = Order::with(['customer.user', 'subOrders.branch.store'])
+        ->when($request->filled('status'), fn($q) => $q->where('status', $request->status))
+        ->when($request->filled('payment_status'), fn($q) => $q->where('payment_status', $request->payment_status))
+        ->when($request->filled('date_from'), fn($q) => $q->whereDate('created_at', '>=', $request->date_from))
+        ->when($request->filled('date_to'), fn($q) => $q->whereDate('created_at', '<=', $request->date_to))
+        ->when($request->filled('branch_id'), fn($q) => $q->whereHas('subOrders', fn($sq) => $sq->where('branch_id', $request->branch_id)))
+        ->when($request->filled('search'), function ($q) use ($request) {
+            $search = trim($request->search);
+            $q->where(function ($sq) use ($search) {
+                $sq->where('order_number', 'like', "%{$search}%")
+                   ->orWhereHas('customer.user', fn($u) => $u->where('email', 'like', "%{$search}%")
+                       ->orWhere('first_name', 'like', "%{$search}%")
+                       ->orWhere('last_name', 'like', "%{$search}%"));
+            });
+        });
 
-        $stats = [
-            'total' => Order::count(),
-            'pending_payment' => Order::where('status', 'pending_payment')->count(),
-            'confirmed' => Order::where('status', 'confirmed')->count(),
-            'processing' => Order::where('status', 'processing')->count(),
-            'shipped' => Order::where('status', 'shipped')->count(),
-            'delivered' => Order::where('status', 'delivered')->count(),
-            'cancelled' => Order::where('status', 'cancelled')->count(),
-        ];
+    $orders = (clone $query)->latest()->paginate(20)->withQueryString();
 
-        $branches = \App\Models\Branch::with('store')->get();
+    // 2. الإحصائيات (استعلام واحد)
+    $statsRow = (clone $query)->reorder()->selectRaw("
+        COUNT(*) as total,
+        SUM(CASE WHEN status = 'pending_payment' THEN 1 ELSE 0 END) as pending_payment,
+        SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END) as processing,
+        SUM(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) as delivered,
+        COALESCE(SUM(grand_total), 0) as revenue
+    ")->first();
 
-        return view('admin.orders.index', compact('orders', 'stats', 'branches'));
+    $stats = [
+        'total'           => (int) ($statsRow->total ?? 0),
+        'pending_payment' => (int) ($statsRow->pending_payment ?? 0),
+        'processing'      => (int) ($statsRow->processing ?? 0),
+        'delivered'       => (int) ($statsRow->delivered ?? 0),
+        'revenue'         => (float) ($statsRow->revenue ?? 0),
+    ];
+
+    // 3. المخططات
+    $statusMap = [
+        'pending_payment' => ['label' => 'بانتظار الدفع', 'color' => '#f59e0b'],
+        'confirmed'       => ['label' => 'مؤكد',          'color' => '#3b82f6'],
+        'processing'      => ['label' => 'قيد التجهيز',   'color' => '#6366f1'],
+        'shipped'         => ['label' => 'تم الشحن',      'color' => '#8b5cf6'],
+        'delivered'       => ['label' => 'تم التسليم',    'color' => '#10b981'],
+        'cancelled'       => ['label' => 'ملغي',          'color' => '#f43f5e'],
+    ];
+
+    $statusCounts = (clone $query)->reorder()
+        ->selectRaw('status, count(*) as count')
+        ->groupBy('status')
+        ->pluck('count', 'status');
+
+    $statusChart = collect($statusMap)->map(fn($meta, $key) => [
+        'name'      => $meta['label'],
+        'value'     => (int) ($statusCounts[$key] ?? 0),
+        'itemStyle' => ['color' => $meta['color']],
+    ])->filter(fn($item) => $item['value'] > 0)->values()->toArray();
+
+    $paymentChart = [
+        ['name' => 'مدفوع', 'value' => (clone $query)->where('payment_status', 'paid')->count(),    'itemStyle' => ['color' => '#10b981']],
+        ['name' => 'معلق',  'value' => (clone $query)->where('payment_status', 'pending')->count(), 'itemStyle' => ['color' => '#f59e0b']],
+        ['name' => 'فاشل',  'value' => (clone $query)->where('payment_status', 'failed')->count(),  'itemStyle' => ['color' => '#f43f5e']],
+    ];
+
+    $chartData = ['status' => $statusChart, 'payment' => $paymentChart];
+
+    // 4. الفلاتر
+    $searchableBranches = \App\Models\Branch::with('store')->get()
+        ->map(fn($b) => ['id' => (string) $b->id, 'name' => $b->store?->name ?? 'فرع #'.$b->id])
+        ->toArray();
+
+    // 5. AJAX
+    if ($request->ajax() || $request->expectsJson()) {
+        return response()->json([
+            'html'      => view('admin.orders._table', compact('orders'))->render(),
+            'stats'     => $stats,
+            'chartData' => $chartData,
+        ]);
     }
+
+    return view('admin.orders.index', compact('orders', 'stats', 'chartData', 'searchableBranches'));
+}
+
+public function cancel(Request $request, Order $order)
+{
+    $request->validate(['reason' => ['required', 'string', 'max:500']]);
+
+    try {
+        $this->orderService->cancelOrder($order, $request->reason);
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'تم إلغاء الطلب بنجاح']);
+        }
+        return back()->with('success', 'تم إلغاء الطلب');
+    } catch (\Exception $e) {
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+        return back()->with('error', $e->getMessage());
+    }
+}
 
     /**
      * عرض تفاصيل طلب.
      */
-    public function show(Order $order): View
-    {
-        $order->load([
-            'customer.user',
-            'subOrders.items.product',
-            'subOrders.branch.user',
-            'subOrders.store',
-            'subOrders.shipments',
-            'statusHistory.changedBy',
-            'shippingAddress',
-            'documents',
-            'transactions',
-        ]);
+   public function show(Order $order): View
+{
+    $order->load([
+        'customer.user',
+        'subOrders.items.product.images', 
+        'subOrders.branch.user',
+        'subOrders.store',
+        'subOrders.shipments', // شحنات الفروع
+        'statusHistory.changedBy',
+        'shippingAddress',
+        'billingAddress',
+        'documents',
+        'transactions' => fn($q) => $q->latest(), // المعاملات المالية
+        'payment'
+    ]);
 
-        return view('admin.orders.show', compact('order'));
-    }
+    return view('admin.orders.show', compact('order'));
+}
 
     /**
      * تغيير حالة الطلب الرئيسي مع مزامنة الطلبات الفرعية.
@@ -108,17 +181,7 @@ class OrderManagementController extends Controller
     /**
      * إلغاء طلب مع سبب.
      */
-    public function cancel(Request $request, Order $order): RedirectResponse
-    {
-        $request->validate(['reason' => ['required', 'string', 'max:500']]);
-
-        try {
-            $this->orderService->cancelOrder($order, $request->reason);
-            return back()->with('success', 'تم إلغاء الطلب');
-        } catch (\Exception $e) {
-            return back()->with('error', $e->getMessage());
-        }
-    }
+ 
 
     /**
      * توليد فاتورة لطلب فرعي.

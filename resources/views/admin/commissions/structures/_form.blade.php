@@ -135,8 +135,20 @@
 
     <div class="flex items-center gap-6 pt-2">
         <label class="flex items-center gap-2 cursor-pointer group">
-            <input type="checkbox" name="is_active" value="1" {{ old('is_active', $structure->is_active ?? true) ? 'checked' : '' }} class="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer">
-            <span class="text-sm font-bold text-slate-700 group-hover:text-indigo-700 transition-colors">نشط</span>
+       <label class="flex items-center gap-2 cursor-pointer group">
+    <input type="hidden" name="is_active" value="0"><input
+    type="checkbox"
+    name="is_active"
+    value="1"
+    {{ old('is_active', $structure->is_active ?? true) ? 'checked' : '' }}
+    class="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+>
+
+<span class="text-sm font-bold text-slate-700 group-hover:text-indigo-700 transition-colors">
+    نشط
+</span>
+
+</label>
         </label>
         <label class="flex items-center gap-2 cursor-pointer group">
             <input type="checkbox" name="apply_to_shipping" value="1" {{ old('apply_to_shipping', $structure->apply_to_shipping ?? false) ? 'checked' : '' }} class="w-5 h-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer">

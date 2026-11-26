@@ -1,250 +1,349 @@
 @extends('layouts.app')
-@section('title', 'تفاصيل طلب الإرجاع')
+@section('title', 'تفاصيل المرتجع: ' . $returnRequest->return_number)
+
+@php
+    $statusMap = [
+        'pending_review' => ['label' => 'قيد المراجعة', 'color' => 'amber', 'icon' => 'fa-clock'],
+        'awaiting_return' => ['label' => 'بانتظار الإرجاع', 'color' => 'sky', 'icon' => 'fa-truck'],
+        'item_shipped_back' => ['label' => 'تم الشحن', 'color' => 'indigo', 'icon' => 'fa-shipping-fast'],
+        'item_received' => ['label' => 'تم الاستلام', 'color' => 'violet', 'icon' => 'fa-box-open'],
+        'inspecting' => ['label' => 'جاري الفحص', 'color' => 'cyan', 'icon' => 'fa-search'],
+        'approved' => ['label' => 'مقبول', 'color' => 'emerald', 'icon' => 'fa-check-circle'],
+        'rejected' => ['label' => 'مرفوض', 'color' => 'rose', 'icon' => 'fa-times-circle'],
+        'refunded' => ['label' => 'تم الاسترداد', 'color' => 'emerald', 'icon' => 'fa-undo'],
+        'replaced' => ['label' => 'تم الاستبدال', 'color' => 'teal', 'icon' => 'fa-exchange-alt'],
+        'cancelled' => ['label' => 'ملغي', 'color' => 'slate', 'icon' => 'fa-ban'],
+        'escalated' => ['label' => 'متصاعد', 'color' => 'orange', 'icon' => 'fa-exclamation-triangle'],
+        'completed' => ['label' => 'مكتمل', 'color' => 'emerald', 'icon' => 'fa-check-double'],
+    ];
+    $st = $statusMap[$returnRequest->status] ?? ['label' => $returnRequest->status, 'color' => 'slate', 'icon' => 'fa-circle'];
+    $typeMap = [
+        'return' => ['label' => 'إرجاع', 'color' => 'blue'],
+        'replacement' => ['label' => 'استبدال', 'color' => 'violet'],
+        'refund_only' => ['label' => 'استرداد فقط', 'color' => 'orange'],
+    ];
+    $tp = $typeMap[$returnRequest->request_type] ?? ['label' => $returnRequest->request_type, 'color' => 'slate'];
+
+    $statItems = [
+        ['id' => 'stat-qty',      'title' => 'الكمية',            'value' => $returnRequest->quantity ?? 0,                'icon' => 'fa-cubes',       'color' => 'indigo'],
+        ['id' => 'stat-refund',   'title' => 'مبلغ الاسترداد',   'value' => number_format($returnRequest->refund_amount ?? 0, 2), 'icon' => 'fa-money-bill-wave', 'color' => 'emerald'],
+        ['id' => 'stat-days',     'title' => 'أيام منذ الإنشاء','value' => $returnRequest->created_at->diffInDays(now()), 'icon' => 'fa-calendar-day', 'color' => 'amber'],
+        ['id' => 'stat-activity', 'title' => 'عدد الأحداث',       'value' => $returnRequest->activities->count(),          'icon' => 'fa-history',      'color' => 'violet'],
+    ];
+@endphp
 
 @section('content')
 <div class="bg-slate-50/70 min-h-screen">
-    <div class="max-w-[90rem] mx-auto px-3 sm:px-5 md:px-6 lg:px-8 py-4 sm:py-6 md:py-8 lg:py-10 space-y-4 sm:space-y-6 md:space-y-8">
+    <div class="max-w-[90rem] mx-auto px-3 sm:px-5 md:px-6 lg:px-8 py-4 sm:py-6 md:py-8 lg:py-10 pb-32 space-y-4 sm:space-y-6 md:space-y-8">
 
-        {{-- Alerts --}}
-        @if(session('success'))
-        <div class="relative overflow-hidden rounded-2xl bg-gradient-to-l from-emerald-50 to-teal-50 border border-emerald-200/60 p-3.5 sm:p-4">
-            <div class="relative flex items-center gap-3"><div class="w-9 h-9 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-600 shadow-md flex items-center justify-center shrink-0"><i class="fas fa-check text-white text-sm"></i></div><p class="flex-1 text-[11px] sm:text-sm font-bold text-emerald-900">{{ session('success') }}</p></div>
-        </div>
-        @endif
-        @if(session('error'))
-        <div class="relative overflow-hidden rounded-2xl bg-gradient-to-l from-rose-50 to-red-50 border border-rose-200/60 p-3.5 sm:p-4">
-            <div class="relative flex items-center gap-3"><div class="w-9 h-9 rounded-lg bg-gradient-to-br from-rose-500 to-red-600 shadow-md flex items-center justify-center shrink-0"><i class="fas fa-times text-white text-sm"></i></div><p class="flex-1 text-[11px] sm:text-sm font-bold text-rose-900">{{ session('error') }}</p></div>
-        </div>
-        @endif
-
-        {{-- Hero --}}
-        <div class="relative overflow-hidden rounded-2xl md:rounded-3xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 shadow-xl shadow-indigo-950/10 p-5 sm:p-6">
-            <div class="absolute -top-24 -end-24 w-72 h-72 bg-indigo-500/20 rounded-full blur-3xl"></div>
-            <div class="absolute -bottom-24 -start-24 w-72 h-72 bg-purple-500/15 rounded-full blur-3xl"></div>
-            <div class="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
-                <div class="flex items-center gap-3 sm:gap-4 min-w-0">
-                    <div class="relative shrink-0">
-                        <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-indigo-400 to-purple-500 blur-md opacity-60"></div>
-                        <div class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/15 backdrop-blur-sm ring-1 ring-white/20 flex items-center justify-center">
-                            <i class="fas fa-undo text-white text-base sm:text-xl"></i>
-                        </div>
-                    </div>
-                    <div class="min-w-0">
-                        <h1 class="text-base sm:text-lg md:text-xl font-bold text-white tracking-tight truncate">{{ $returnRequest->product->name ?? '—' }}</h1>
-                        <p class="text-[10px] sm:text-xs text-indigo-200 mt-0.5 font-mono flex items-center gap-2 flex-wrap">
-                            <i class="fas fa-tag text-[9px]"></i>
-                            <span>{{ $returnRequest->return_number }}</span>
-                            <span class="w-1 h-1 rounded-full bg-indigo-400"></span>
-                            <span class="tabular-nums">{{ $returnRequest->created_at->format('Y-m-d H:i') }}</span>
-                        </p>
-                    </div>
-                </div>
-                <div class="flex items-center gap-2 shrink-0 flex-wrap">
-                    @include('admin.returns.partials.status-badge', ['status' => $returnRequest->status])
-                    <a href="{{ route('admin.returns.index') }}" class="group inline-flex items-center gap-2 min-h-[44px] px-4 sm:px-5 bg-white/10 hover:bg-white/20 text-white ring-1 ring-white/20 font-bold text-xs sm:text-sm rounded-xl backdrop-blur-sm transition-all duration-300">
-                        <i class="fas fa-arrow-right text-xs transition-transform group-hover:translate-x-1"></i> العودة
-                    </a>
-                </div>
+        {{-- Header --}}
+        <div class="flex items-center justify-between gap-3 flex-wrap">
+            <a href="{{ route('admin.returns.index') }}" class="group inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-indigo-600 transition-colors">
+                <i class="fas fa-arrow-right text-xs group-hover:translate-x-1 transition-transform"></i> العودة للمرتجعات
+            </a>
+            <div class="flex items-center gap-2">
+                <a href="{{ route('admin.returns.reports') }}" class="inline-flex items-center gap-2 min-h-[40px] px-4 bg-white border border-slate-200 hover:border-indigo-300 text-slate-700 hover:text-indigo-600 font-bold text-xs rounded-xl shadow-sm transition-all">
+                    <i class="fas fa-chart-pie"></i> التقارير
+                </a>
             </div>
         </div>
 
-        {{-- Details Card --}}
-        <div class="bg-white rounded-2xl md:rounded-3xl border border-slate-200/70 shadow-sm overflow-hidden">
-            <div class="p-4 sm:p-5 md:p-6 space-y-5 sm:space-y-6">
+        {{-- Hero --}}
+        <x-hero 
+            title="{{ $returnRequest->return_number }}" 
+            subtitle="تاريخ الطلب: {{ $returnRequest->created_at->format('Y-m-d H:i') }} · {{ $tp['label'] }}" 
+            icon="fa-box-open" 
+            color="{{ $st['color'] }}" 
+        >
+            <x-slot:actions>
+                <span class="inline-flex items-center gap-2 px-4 py-2 bg-white/20 text-white rounded-xl text-sm font-bold border border-white/20 backdrop-blur-sm">
+                    <i class="fas {{ $st['icon'] }}"></i> {{ $st['label'] }}
+                </span>
+            </x-slot:actions>
+        </x-hero>
 
-                {{-- Info Grid --}}
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-                    <div class="space-y-3">
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">العميل</span>
-                            <span class="font-bold text-slate-900 text-end">{{ $returnRequest->customer->user->full_name ?? '—' }}</span>
-                        </div>
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">الفرع</span>
-                            <span class="font-bold text-slate-900 text-end">{{ $returnRequest->branch->user->full_name ?? '—' }}</span>
-                        </div>
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">السبب</span>
-                            <span class="font-bold text-slate-900 text-end">{{ $returnRequest->reason->reason_ar ?? '—' }}</span>
-                        </div>
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">النوع</span>
-                            <span class="font-bold text-end">
-                                @switch($returnRequest->request_type)
-                                    @case('return') <span class="text-sky-700">إرجاع</span> @break
-                                    @case('replacement') <span class="text-violet-700">استبدال</span> @break
-                                    @case('refund_only') <span class="text-orange-700">استرداد فقط</span> @break
-                                @endswitch
-                            </span>
-                        </div>
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">الكمية</span>
-                            <span class="font-bold text-slate-900 tabular-nums">{{ $returnRequest->quantity }}</span>
-                        </div>
+        {{-- Stats Grid --}}
+        <x-stats-grid :items="$statItems" />
+
+        {{-- Main Grid --}}
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+
+            {{-- Left Column (2/3) --}}
+            <div class="lg:col-span-2 space-y-4 sm:space-y-6">
+
+                {{-- Product Card --}}
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-slate-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-box text-indigo-500"></i> المنتج المرتجع
+                        </h3>
                     </div>
-
-                    <div class="space-y-3">
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">مبلغ الاسترداد</span>
-                            <span class="font-bold text-emerald-700 tabular-nums text-base">{{ number_format($returnRequest->refund_amount ?? 0, 2) }} <span class="text-[10px] text-slate-500 font-normal">ر.س</span></span>
-                        </div>
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">طريقة الاسترداد</span>
-                            <span class="font-bold text-slate-900 text-end">
-                                @switch($returnRequest->refund_method)
-                                    @case('original') نفس طريقة الدفع @break
-                                    @case('wallet') محفظة إلكترونية @break
-                                    @case('bank_transfer') تحويل بنكي @break
-                                @endswitch
-                            </span>
-                        </div>
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">تاريخ الطلب</span>
-                            <span class="font-bold text-slate-900 tabular-nums text-xs">{{ $returnRequest->created_at->format('Y-m-d H:i') }}</span>
-                        </div>
-                        @if($returnRequest->completed_at)
-                        <div class="flex justify-between items-start gap-2 text-sm">
-                            <span class="text-slate-500 font-medium">تاريخ الإكمال</span>
-                            <span class="font-bold text-emerald-700 tabular-nums text-xs">{{ $returnRequest->completed_at->format('Y-m-d H:i') }}</span>
-                        </div>
-                        @endif
-                    </div>
-                </div>
-
-                {{-- Description --}}
-                @if($returnRequest->description)
-                <div class="p-4 bg-slate-50 border border-slate-200/60 rounded-xl">
-                    <h3 class="font-bold text-slate-800 mb-2 text-sm">وصف المشكلة:</h3>
-                    <p class="text-slate-700 text-sm leading-relaxed">{{ $returnRequest->description }}</p>
-                </div>
-                @endif
-
-                {{-- Images --}}
-                @if($returnRequest->images && is_array($returnRequest->images) && count($returnRequest->images) > 0)
-                <div>
-                    <h3 class="font-bold text-slate-800 mb-3 text-sm">صور الإثبات:</h3>
-                    <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2 sm:gap-3">
-                        @foreach($returnRequest->images as $image)
-                            @if(is_string($image))
-                            <a href="{{ asset('storage/' . $image) }}" target="_blank" class="group relative block aspect-square rounded-xl overflow-hidden bg-slate-100 border border-slate-200 hover:ring-2 hover:ring-indigo-400 transition-all">
-                                <img src="{{ asset('storage/' . $image) }}" alt="صورة إثبات" loading="lazy"
-                                     class="w-full h-full object-cover group-hover:scale-105 transition-transform">
-                                <div class="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/30 transition-colors flex items-center justify-center">
-                                    <i class="fas fa-expand text-white opacity-0 group-hover:opacity-100 transition-opacity"></i>
+                    <div class="p-4 sm:p-6">
+                        <div class="flex items-start gap-4">
+                            <div class="w-24 h-24 rounded-xl overflow-hidden bg-slate-100 border border-slate-200 shrink-0">
+                                <img src="{{ $returnRequest->product->primary_image_url ?? '' }}" 
+                                     alt="{{ $returnRequest->product->name }}" 
+                                     class="w-full h-full object-cover">
+                            </div>
+                            <div class="flex-1 min-w-0">
+                                <p class="font-bold text-slate-900 text-base">{{ $returnRequest->product->name ?? '—' }}</p>
+                                <div class="flex items-center gap-3 mt-2 flex-wrap">
+                                    <span class="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-0.5 rounded">
+                                        SKU: {{ $returnRequest->product->sku ?? '—' }}
+                                    </span>
+                                    @if($returnRequest->product->category)
+                                        <span class="text-xs text-slate-500">
+                                            <i class="fas fa-folder text-amber-500 text-[10px]"></i> {{ $returnRequest->product->category->name }}
+                                        </span>
+                                    @endif
                                 </div>
-                            </a>
-                            @endif
-                        @endforeach
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-4">
+                                    <div class="bg-slate-50 rounded-lg p-2.5 border border-slate-100">
+                                        <p class="text-[10px] text-slate-500 mb-0.5">الكمية</p>
+                                        <p class="font-bold text-slate-800 text-sm">{{ $returnRequest->quantity ?? 0 }}</p>
+                                    </div>
+                                    <div class="bg-emerald-50 rounded-lg p-2.5 border border-emerald-100">
+                                        <p class="text-[10px] text-emerald-700 mb-0.5">المبلغ المسترد</p>
+                                        <p class="font-bold text-emerald-700 text-sm">{{ number_format($returnRequest->refund_amount ?? 0, 2) }} ر.س</p>
+                                    </div>
+                                    <div class="bg-{{ $tp['color'] }}-50 rounded-lg p-2.5 border border-{{ $tp['color'] }}-100">
+                                        <p class="text-[10px] text-{{ $tp['color'] }}-700 mb-0.5">نوع الطلب</p>
+                                        <p class="font-bold text-{{ $tp['color'] }}-700 text-sm">{{ $tp['label'] }}</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
-                @endif
 
-                {{-- Tracking --}}
-                @if($returnRequest->return_tracking_number)
-                <div class="p-4 bg-sky-50 border border-sky-200/60 rounded-xl">
-                    <h3 class="font-bold text-sky-800 mb-2 text-sm flex items-center gap-2"><i class="fas fa-truck"></i> معلومات شحن الإرجاع</h3>
-                    <div class="space-y-1 text-sm">
-                        <p class="text-sky-700">رقم التتبع: <span class="font-mono font-bold" dir="ltr">{{ $returnRequest->return_tracking_number }}</span></p>
-                        @if($returnRequest->return_carrier)
-                            <p class="text-sky-700">شركة الشحن: <span class="font-bold">{{ $returnRequest->return_carrier }}</span></p>
+                {{-- Reason Card --}}
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-slate-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-question-circle text-amber-500"></i> سبب الإرجاع
+                        </h3>
+                    </div>
+                    <div class="p-4 sm:p-6 space-y-3">
+                        <div class="p-4 bg-amber-50 rounded-xl border border-amber-100">
+                            <p class="font-bold text-slate-800 text-sm">{{ $returnRequest->reason->reason_ar ?? 'غير محدد' }}</p>
+                            @if($returnRequest->reason->reason_en ?? null)
+                                <p class="text-xs text-slate-500 mt-1" dir="ltr">{{ $returnRequest->reason->reason_en }}</p>
+                            @endif
+                        </div>
+                        @if($returnRequest->customer_notes)
+                            <div class="pt-3 border-t border-slate-100">
+                                <p class="text-xs font-bold text-slate-500 mb-1.5">
+                                    <i class="fas fa-comment text-slate-400"></i> ملاحظات العميل:
+                                </p>
+                                <p class="text-sm text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-lg">{{ $returnRequest->customer_notes }}</p>
+                            </div>
                         @endif
                     </div>
                 </div>
-                @endif
 
-                {{-- Replacement --}}
+                {{-- Replacement Details (if replacement) --}}
                 @if($returnRequest->request_type === 'replacement' && $returnRequest->replacementProduct)
-                <div class="p-4 bg-violet-50 border border-violet-200/60 rounded-xl">
-                    <h3 class="font-bold text-violet-800 mb-2 text-sm flex items-center gap-2"><i class="fas fa-exchange-alt"></i> المنتج البديل</h3>
-                    <p class="text-violet-700 text-sm font-bold">{{ $returnRequest->replacementProduct->name }}</p>
-                    @if($returnRequest->replacementVariant)
-                        <p class="text-violet-600 text-xs mt-0.5">{{ $returnRequest->replacementVariant->getOptionSummaryAttribute() }}</p>
-                    @endif
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-violet-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-exchange-alt text-violet-500"></i> المنتج البديل
+                        </h3>
+                    </div>
+                    <div class="p-4 sm:p-6">
+                        <div class="flex items-center gap-4">
+                            <div class="w-16 h-16 rounded-lg overflow-hidden bg-slate-100 border border-slate-200">
+                                <img src="{{ $returnRequest->replacementProduct->primary_image_url ?? '' }}" class="w-full h-full object-cover">
+                            </div>
+                            <div>
+                                <p class="font-bold text-slate-800 text-sm">{{ $returnRequest->replacementProduct->name }}</p>
+                                @if($returnRequest->replacementVariant)
+                                    <p class="text-xs text-slate-500 mt-1">
+                                        <i class="fas fa-tags text-[10px]"></i> {{ $returnRequest->replacementVariant->option_summary ?? '' }}
+                                    </p>
+                                @endif
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 @endif
 
-                {{-- Escalation Decision --}}
-                @if($returnRequest->status === 'escalated')
-                <div class="p-4 bg-orange-50 border border-orange-200/60 rounded-xl">
-                    <h3 class="font-bold text-orange-800 mb-3 text-sm flex items-center gap-2"><i class="fas fa-gavel"></i> قرار المشرف</h3>
-                    <form action="{{ route('admin.returns.decision', $returnRequest) }}" method="POST" class="space-y-3">
+                {{-- Refund Transaction (if refunded) --}}
+                @if($returnRequest->refundTransaction)
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-emerald-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-receipt text-emerald-500"></i> تفاصيل الاسترداد
+                        </h3>
+                    </div>
+                    <div class="p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="bg-slate-50 p-3 rounded-xl">
+                            <p class="text-[10px] text-slate-500 mb-1">رقم العملية</p>
+                            <p class="font-mono font-bold text-slate-800 text-xs">{{ $returnRequest->refundTransaction->transaction_id ?? '—' }}</p>
+                        </div>
+                        <div class="bg-emerald-50 p-3 rounded-xl border border-emerald-100">
+                            <p class="text-[10px] text-emerald-700 mb-1">المبلغ</p>
+                            <p class="font-bold text-emerald-700 text-sm">{{ number_format($returnRequest->refundTransaction->amount ?? 0, 2) }} ر.س</p>
+                        </div>
+                        <div class="bg-slate-50 p-3 rounded-xl">
+                            <p class="text-[10px] text-slate-500 mb-1">طريقة الدفع</p>
+                            <p class="font-bold text-slate-800 text-xs">{{ $returnRequest->refundTransaction->payment_method ?? '—' }}</p>
+                        </div>
+                        <div class="bg-slate-50 p-3 rounded-xl">
+                            <p class="text-[10px] text-slate-500 mb-1">التاريخ</p>
+                            <p class="font-bold text-slate-800 text-xs">{{ $returnRequest->refundTransaction->created_at?->format('Y-m-d H:i') ?? '—' }}</p>
+                        </div>
+                    </div>
+                </div>
+                @endif
+
+                {{-- Timeline --}}
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-slate-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-history text-slate-500"></i> سجل الأحداث ({{ $returnRequest->activities->count() }})
+                        </h3>
+                    </div>
+                    <div class="p-4 sm:p-6">
+                        <div class="relative space-y-4 before:absolute before:inset-0 before:ms-3.5 before:w-0.5 before:bg-slate-200">
+                            @forelse($returnRequest->activities->sortByDesc('created_at') as $activity)
+                                <div class="relative ps-8">
+                                    <div class="absolute start-0 top-1 w-7 h-7 bg-indigo-100 text-indigo-600 rounded-full flex items-center justify-center ring-4 ring-white">
+                                        <i class="fas fa-circle text-[6px]"></i>
+                                    </div>
+                                    <div>
+                                        <div class="flex items-center gap-2 flex-wrap mb-1">
+                                            <p class="text-sm font-bold text-slate-800">{{ $activity->action }}</p>
+                                            @if($activity->old_status && $activity->new_status)
+                                                <span class="text-[10px] text-slate-400">
+                                                    {{ $this->getStatusLabel($activity->old_status) ?? '' }} → {{ $this->getStatusLabel($activity->new_status) ?? '' }}
+                                                </span>
+                                            @endif
+                                            <span class="text-[10px] text-slate-400 font-mono">{{ $activity->created_at->format('Y-m-d H:i') }}</span>
+                                        </div>
+                                        @if($activity->comment)
+                                            <p class="text-xs text-slate-600 bg-slate-50 p-2 rounded-lg mt-1 border border-slate-100">{{ $activity->comment }}</p>
+                                        @endif
+                                        <p class="text-[11px] text-slate-500 mt-1">
+                                            <i class="fas fa-user text-[9px]"></i> بواسطة: {{ $activity->user?->full_name ?? 'النظام' }}
+                                        </p>
+                                    </div>
+                                </div>
+                            @empty
+                                <p class="text-xs text-slate-500 text-center py-4">لا توجد أحداث مسجلة.</p>
+                            @endforelse
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {{-- Right Column (Sidebar) --}}
+            <div class="lg:col-span-1 space-y-4 sm:space-y-6">
+
+                {{-- Customer Info --}}
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-slate-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-user text-sky-500"></i> العميل
+                        </h3>
+                    </div>
+                    <div class="p-4 space-y-2">
+                        <p class="font-bold text-slate-800 text-sm">{{ $returnRequest->customer->user->full_name ?? '—' }}</p>
+                        <p class="text-xs text-slate-500" dir="ltr">
+                            <i class="fas fa-envelope text-[10px]"></i> {{ $returnRequest->customer->user->email ?? '—' }}
+                        </p>
+                        <p class="text-xs text-slate-500" dir="ltr">
+                            <i class="fas fa-phone text-[10px]"></i> {{ $returnRequest->customer->user->phone ?? '—' }}
+                        </p>
+                    </div>
+                </div>
+
+                {{-- Branch Info --}}
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-slate-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-store text-emerald-500"></i> الفرع
+                        </h3>
+                    </div>
+                    <div class="p-4 space-y-2">
+                        <p class="font-bold text-slate-800 text-sm">{{ $returnRequest->branch->user->full_name ?? '—' }}</p>
+                        <p class="text-xs text-slate-500">
+                            <i class="fas fa-building text-[10px]"></i> {{ $returnRequest->branch->store?->name ?? '—' }}
+                        </p>
+                    </div>
+                </div>
+
+                {{-- Admin Decision Form --}}
+                @if(in_array($returnRequest->status, ['pending_review', 'escalated']))
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-gradient-to-l from-indigo-50 to-white">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-gavel text-indigo-500"></i> اتخاذ قرار إداري
+                        </h3>
+                    </div>
+                    <form action="{{ route('admin.returns.decision', $returnRequest) }}" method="POST" class="p-4 space-y-3">
                         @csrf
                         <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1.5">القرار</label>
-                            <select name="decision" class="w-full min-h-[44px] px-3 py-2 bg-white border-2 border-slate-200 rounded-xl text-sm focus:border-orange-400 outline-none">
-                                <option value="approve">قبول</option>
-                                <option value="reject">رفض</option>
-                            </select>
+                            <label class="block text-xs font-bold text-slate-700 mb-1.5">ملاحظة القرار (اختياري)</label>
+                            <textarea name="note" rows="2" placeholder="أضف ملاحظة..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:border-indigo-400 outline-none resize-none"></textarea>
                         </div>
-                        <div>
-                            <label class="block text-xs font-bold text-slate-700 mb-1.5">ملاحظة (اختياري)</label>
-                            <textarea name="note" rows="2" class="w-full px-3 py-2 bg-white border-2 border-slate-200 rounded-xl text-sm focus:border-orange-400 outline-none resize-none"></textarea>
+                        <div class="grid grid-cols-2 gap-2">
+                            {{-- ✅ GlobalLoader --}}
+                            <button type="submit" name="decision" value="approve" data-loading="true" data-loading-color="success" class="inline-flex items-center justify-center min-h-[44px] bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm rounded-xl shadow-md active:scale-95 transition-all">
+                                <i class="fas fa-check me-1.5"></i> موافقة
+                            </button>
+                            <button type="submit" name="decision" value="reject" data-loading="true" data-loading-color="danger" class="inline-flex items-center justify-center min-h-[44px] bg-rose-500 hover:bg-rose-600 text-white font-bold text-sm rounded-xl shadow-md active:scale-95 transition-all">
+                                <i class="fas fa-times me-1.5"></i> رفض
+                            </button>
                         </div>
-                        <button type="submit" class="w-full min-h-[48px] py-2 bg-orange-600 hover:bg-orange-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-orange-500/30 active:scale-95 transition-all">
-                            <i class="fas fa-gavel me-1"></i> تنفيذ القرار
-                        </button>
                     </form>
                 </div>
                 @endif
 
                 {{-- Force Refund --}}
-                @if(!in_array($returnRequest->status, ['refunded', 'replaced', 'completed', 'cancelled']))
-                <form action="{{ route('admin.returns.force-refund', $returnRequest) }}" method="POST">
-                    @csrf
-                    <button type="submit" class="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[48px] px-6 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm rounded-xl shadow-lg shadow-rose-500/30 active:scale-95 transition-all"
-                            onclick="return confirm('هل أنت متأكد من فرض استرداد إلزامي؟')">
-                        <i class="fas fa-exclamation-triangle text-xs"></i> فرض استرداد إلزامي
-                    </button>
-                </form>
+                @if($returnRequest->status === 'approved' && !$returnRequest->refund_transaction_id)
+                <div class="bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-rose-100 bg-rose-50">
+                        <h3 class="font-bold text-rose-700 text-sm flex items-center gap-2">
+                            <i class="fas fa-undo"></i> فرض استرداد إلزامي
+                        </h3>
+                    </div>
+                    <form action="{{ route('admin.returns.force-refund', $returnRequest) }}" method="POST" class="p-4" onsubmit="return confirm('هل أنت متأكد من فرض الاسترداد الإلزامي؟ لا يمكن التراجع.')">
+                        @csrf
+                        {{-- ✅ GlobalLoader --}}
+                        <button type="submit" data-loading="true" data-loading-color="warning" class="w-full inline-flex items-center justify-center min-h-[44px] bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm rounded-xl shadow-md active:scale-95 transition-all">
+                            <i class="fas fa-undo me-1.5"></i> تنفيذ الاسترداد
+                        </button>
+                    </form>
+                </div>
                 @endif
-            </div>
-        </div>
 
-        {{-- Activity Log --}}
-        @if($returnRequest->activities && $returnRequest->activities->count() > 0)
-        <div class="bg-white rounded-2xl md:rounded-3xl border border-slate-200/70 shadow-sm overflow-hidden">
-            <div class="p-4 sm:p-5 border-b border-slate-100 bg-gradient-to-l from-slate-50 via-white to-slate-50 flex items-center gap-2.5">
-                <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 shadow-md shadow-indigo-500/30 flex items-center justify-center shrink-0">
-                    <i class="fas fa-history text-white text-xs"></i>
-                </div>
-                <h2 class="font-bold text-slate-900 text-sm sm:text-base">سجل النشاط</h2>
-            </div>
-            <div class="p-4 sm:p-5">
-                @php
-                    $actionLabels = [
-                        'created' => 'تم إنشاء الطلب',
-                        'branch_approved' => 'موافقة الفرع',
-                        'branch_rejected' => 'رفض الفرع',
-                        'customer_shipped' => 'شحن العميل للمنتج',
-                        'branch_received' => 'استلام الفرع للمنتج',
-                        'inspection_failed' => 'فشل الفحص',
-                        'refunded' => 'تم الاسترداد',
-                        'replaced' => 'تم الاستبدال',
-                        'cancelled' => 'إلغاء الطلب',
-                        'escalated' => 'تصعيد للمشرف',
-                        'admin_approved' => 'موافقة المشرف',
-                        'admin_rejected' => 'رفض المشرف',
-                        'auto_cancelled' => 'إلغاء تلقائي',
-                    ];
-                @endphp
-                <div class="relative border-s-2 border-slate-200 ms-3 space-y-5">
-                    @foreach($returnRequest->activities as $activity)
-                        @php $actionLabel = $actionLabels[$activity->action] ?? $activity->action; @endphp
-                        <div class="relative ps-5">
-                            <span class="absolute -start-[7px] top-1.5 w-3 h-3 rounded-full bg-indigo-500 ring-4 ring-white"></span>
-                            <div class="flex flex-wrap items-center gap-2 text-xs">
-                                <span class="font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded">{{ $actionLabel }}</span>
-                                <span class="text-slate-500 tabular-nums">{{ $activity->created_at->format('Y-m-d H:i') }}</span>
-                            </div>
-                            @if($activity->comment)
-                                <p class="text-xs text-slate-600 mt-1.5 bg-slate-50 p-2 rounded-lg leading-relaxed">{{ $activity->comment }}</p>
-                            @endif
+                {{-- Meta Info --}}
+                <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm overflow-hidden">
+                    <div class="p-4 border-b border-slate-100 bg-slate-50/50">
+                        <h3 class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                            <i class="fas fa-info-circle text-slate-400"></i> معلومات إضافية
+                        </h3>
+                    </div>
+                    <div class="p-4 space-y-2 text-xs">
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">تاريخ الإنشاء</span>
+                            <span class="font-bold text-slate-800">{{ $returnRequest->created_at->format('Y-m-d') }}</span>
                         </div>
-                    @endforeach
+                        <div class="flex justify-between">
+                            <span class="text-slate-500">آخر تحديث</span>
+                            <span class="font-bold text-slate-800">{{ $returnRequest->updated_at->format('Y-m-d') }}</span>
+                        </div>
+                        @if($returnRequest->admin_notes)
+                            <div class="pt-3 border-t border-slate-100">
+                                <p class="text-slate-500 mb-1">ملاحظات الإدارة:</p>
+                                <p class="font-bold text-slate-800 text-xs bg-slate-50 p-2 rounded">{{ $returnRequest->admin_notes }}</p>
+                            </div>
+                        @endif
+                    </div>
                 </div>
+
             </div>
         </div>
-        @endif
     </div>
 </div>
 @endsection

@@ -202,18 +202,25 @@ class UserManagementService
     /**
      * إنشاء كيان الفرع + المتجر.
      */
+        /**
+     * إنشاء كيان الفرع + المتجر.
+     * ✅ تم التعديل: حالة الفرع والمتجر ترث حالة المستخدم مباشرة.
+     */
     protected function createBranchEntity(User $user, array $data): void
     {
         $branchData = $data['branch'] ?? [];
+        
+        // التحقق مما إذا كان المستخدم نشطاً
+        $isActive = $user->status === UserStatus::ACTIVE->value || $user->status === 'active';
 
         $branch = Branch::create([
             'user_id'         => $user->id,
-            'status'          => 'active', // السوبر أدمن يُنشئ مباشرة كـ active
+            'status'          => $user->status, // ✅ حالة الفرع تأخذ حالة المستخدم
             'plan'            => $branchData['plan'] ?? 'basic',
             'commission_rate' => $branchData['commission_rate'] ?? 10,
             'commission_type' => $branchData['commission_type'] ?? 'percentage',
-            'approved_at'     => now(),
-            'approved_by'     => $user->id,
+            'approved_at'     => $isActive ? now() : null, // ✅ لا يُسجل تاريخ الموافقة إلا إذا كان نشطاً
+            'approved_by'     => $isActive ? $user->id : null,
         ]);
 
         // إنشاء متجر افتراضي
@@ -223,7 +230,7 @@ class UserManagementService
             'name'        => $storeData['name'] ?? ('متجر ' . $user->first_name),
             'slug'        => 'store-' . $branch->id . '-' . Str::lower(Str::random(6)),
             'description' => $storeData['description'] ?? null,
-            'status'      => 'active',
+            'status'      => $isActive ? 'active' : 'inactive', // ✅ حالة المتجر ترتبط بحالة المستخدم
         ]);
     }
 

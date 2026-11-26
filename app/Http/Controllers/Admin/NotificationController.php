@@ -27,47 +27,88 @@ class NotificationController extends Controller
      * لوحة إدارة الإشعارات
      * GET /admin/notifications
      */
-    public function index(Request $request): View
-    {
-        // ═══ إحصائيات ═══
-        $stats = $this->getStats();
+   public function index(Request $request)
+{
+    // 1. الإحصائيات
+    $stats = $this->getStats();
 
-        // ═══ الإشعارات الجماعية ═══
-        $bulkNotifications = BulkNotification::with('creator:id,first_name,last_name')
-            ->when($request->filled('status'), function ($q) use ($request) {
-                $q->where('status', $request->input('status'));
-            })
-            ->when($request->filled('search'), function ($q) use ($request) {
-                $search = trim($request->input('search'));
-                $q->where(function ($sq) use ($search) {
-                    $sq->where('title', 'like', "%{$search}%")
-                       ->orWhere('body', 'like', "%{$search}%");
-                });
-            })
-            ->latest()
-            ->paginate(15, ['*'], 'bulk_page')
-            ->withQueryString();
-
-        // ═══ الإشعارات الفردية (آخر 10) ═══
-        $recentNotifications = DB::table('notifications')
-            ->latest()
-            ->limit(10)
-            ->get()
-            ->map(function ($row) {
-                $row->data = is_string($row->data) ? json_decode($row->data, true) : $row->data;
-                return $row;
+    // 2. بناء الاستعلام الأساسي للإشعارات الجماعية
+    $query = BulkNotification::with('creator:id,first_name,last_name')
+        ->when($request->filled('status'), fn($q) => $q->where('status', $request->status))
+        ->when($request->filled('search'), function ($q) use ($request) {
+            $search = trim($request->search);
+            $q->where(function ($sq) use ($search) {
+                $sq->where('title', 'like', "%{$search}%")
+                   ->orWhere('body', 'like', "%{$search}%");
             });
+        });
 
-        // ═══ توزيع الأنواع ═══
-        $typesDistribution = $this->getTypesDistribution();
+    $bulkNotifications = (clone $query)->latest()->paginate(15, ['*'], 'bulk_page')->withQueryString();
 
-        return view('admin.notifications.index', compact(
-            'stats',
-            'bulkNotifications',
-            'recentNotifications',
-            'typesDistribution'
-        ));
+    // 3. المخططات (توزيع حالات الإشعارات الجماعية)
+    $bulkStatusCounts = (clone $query)->reorder()->selectRaw('status, count(*) as count')->groupBy('status')->get();
+    $chartData = [
+        'bulk_status' => [
+            ['name' => 'مسودة', 'value' => $bulkStatusCounts->firstWhere('status', 'draft')->count ?? 0, 'itemStyle' => ['color' => '#64748b']],
+            ['name' => 'مجدولة', 'value' => $bulkStatusCounts->firstWhere('status', 'scheduled')->count ?? 0, 'itemStyle' => ['color' => '#3b82f6']],
+            ['name' => 'مُرسلة', 'value' => $bulkStatusCounts->firstWhere('status', 'sent')->count ?? 0, 'itemStyle' => ['color' => '#10b981']],
+            ['name' => 'فشلت', 'value' => $bulkStatusCounts->firstWhere('status', 'failed')->count ?? 0, 'itemStyle' => ['color' => '#f43f5e']],
+        ]
+    ];
+
+    // 4. الإشعارات الفردية (آخر 10) للعرض السفلي
+    $recentNotifications = DB::table('notifications')->latest()->limit(10)->get()->map(function ($row) {
+        $row->data = is_string($row->data) ? json_decode($row->data, true) : $row->data;
+        return $row;
+    });
+
+    // 5. استجابة AJAX
+    if ($request->ajax() || $request->expectsJson()) {
+        return response()->json([
+            'html'      => view('admin.notifications._table', compact('bulkNotifications'))->render(),
+            'stats'     => $stats,
+            'chartData' => $chartData,
+        ]);
     }
+
+    return view('admin.notifications.index', compact('stats', 'bulkNotifications', 'chartData', 'recentNotifications'));
+}
+
+// تحديث دوال الإجراءات لتدعم AJAX
+public function send(Request $request, BulkNotification $bulkNotification)
+{
+    // ... (نفس منطق الإرسال)
+    try {
+        $this->bulkService->send($bulkNotification);
+        if ($request->ajax()) return response()->json(['success' => true, 'message' => 'تم الإرسال بنجاح']);
+        return redirect()->route('admin.notifications.show', $bulkNotification)->with('success', 'تم الإرسال');
+    } catch (\Throwable $e) {
+        if ($request->ajax()) return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        return back()->with('error', $e->getMessage());
+    }
+}
+
+public function destroy(Request $request, BulkNotification $bulkNotification)
+{
+    if ($bulkNotification->status === 'sending') {
+        if ($request->ajax()) return response()->json(['success' => false, 'message' => 'لا يمكن حذف إشعار قيد الإرسال'], 422);
+        return back()->with('error', 'لا يمكن حذف إشعار قيد الإرسال');
+    }
+    $bulkNotification->delete();
+    if ($request->ajax()) return response()->json(['success' => true, 'message' => 'تم الحذف بنجاح']);
+    return redirect()->route('admin.notifications.index')->with('success', 'تم الحذف');
+}
+
+public function cancel(Request $request, BulkNotification $bulkNotification)
+{
+    if ($bulkNotification->status !== 'scheduled') {
+        if ($request->ajax()) return response()->json(['success' => false, 'message' => 'لا يمكن إلغاء هذا الإشعار'], 422);
+        return back()->with('error', 'لا يمكن إلغاء هذا الإشعار');
+    }
+    $bulkNotification->update(['status' => 'draft', 'scheduled_at' => null]);
+    if ($request->ajax()) return response()->json(['success' => true, 'message' => 'تم إلغاء الجدولة']);
+    return back()->with('success', 'تم إلغاء الجدولة');
+}
 
     /**
      * إحصائيات الإشعارات
@@ -315,105 +356,7 @@ class NotificationController extends Controller
         ));
     }
 
-    /**
-     * إرسال إشعار جماعي فوراً
-     * POST /admin/notifications/{bulkNotification}/send
-     */
-    public function send(BulkNotification $bulkNotification): RedirectResponse
-    {
-        // ═══ الحماية ═══
-        if ($bulkNotification->status === 'sent') {
-            return back()->with('warning', 'هذا الإشعار أُرسل مسبقاً');
-        }
-
-        if ($bulkNotification->status === 'sending') {
-            return back()->with('warning', 'هذا الإشعار قيد الإرسال حالياً');
-        }
-
-        try {
-            $this->bulkService->send($bulkNotification);
-
-            Log::info('Bulk notification sent', [
-                'bulk_id'     => $bulkNotification->id,
-                'recipients'  => $bulkNotification->total_recipients,
-                'sent_by'     => auth()->id(),
-            ]);
-
-            return redirect()
-                ->route('admin.notifications.show', $bulkNotification)
-                ->with('success', '✅ تم إرسال الإشعار بنجاح إلى ' . $bulkNotification->total_recipients . ' مستخدم');
-
-        } catch (\Throwable $e) {
-            Log::error('Bulk notification send failed', [
-                'bulk_id' => $bulkNotification->id,
-                'error'   => $e->getMessage(),
-            ]);
-
-            return back()->with('error', 'فشل الإرسال: ' . $e->getMessage());
-        }
-    }
-
-    /**
-     * حذف إشعار جماعي
-     * DELETE /admin/notifications/{bulkNotification}
-     */
-    public function destroy(BulkNotification $bulkNotification): RedirectResponse
-    {
-        if ($bulkNotification->status === 'sending') {
-            return back()->with('error', 'لا يمكن حذف إشعار قيد الإرسال');
-        }
-
-        try {
-            $title = $bulkNotification->title;
-            $bulkNotification->delete();
-
-            Log::info('Bulk notification deleted', [
-                'title'      => $title,
-                'deleted_by' => auth()->id(),
-            ]);
-
-            return redirect()
-                ->route('admin.notifications.index')
-                ->with('success', '✅ تم حذف الإشعار');
-
-        } catch (\Throwable $e) {
-            Log::error('Bulk notification delete failed', [
-                'bulk_id' => $bulkNotification->id,
-                'error'   => $e->getMessage(),
-            ]);
-
-            return back()->with('error', 'فشل الحذف: ' . $e->getMessage());
-        }
-    }
-
-    /**
-     * إلغاء إرسال مجدول
-     * POST /admin/notifications/{bulkNotification}/cancel
-     */
-    public function cancel(BulkNotification $bulkNotification): RedirectResponse
-    {
-        if ($bulkNotification->status !== 'scheduled') {
-            return back()->with('error', 'يمكن فقط إلغاء الإشعارات المجدولة');
-        }
-
-        try {
-            $bulkNotification->update([
-                'status'       => 'draft',
-                'scheduled_at' => null,
-            ]);
-
-            Log::info('Bulk notification cancelled', [
-                'bulk_id'    => $bulkNotification->id,
-                'cancelled_by' => auth()->id(),
-            ]);
-
-            return back()->with('success', '✅ تم إلغاء الجدولة — الإشعار الآن كمسودة');
-
-        } catch (\Throwable $e) {
-            return back()->with('error', 'فشل الإلغاء: ' . $e->getMessage());
-        }
-    }
-
+  
     // ═══════════════════════════════════════════════════════════════
     // 4) Individual Notifications — View + Actions
     // ═══════════════════════════════════════════════════════════════

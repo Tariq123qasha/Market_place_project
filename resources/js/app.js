@@ -8,16 +8,17 @@ import 'swiper/css';
 import 'swiper/css/navigation';
 import 'swiper/css/pagination';
 
-// تسجيل موديولات Swiper
 Swiper.use([Navigation, Pagination, Autoplay]);
 
-// جعل المكتبات متاحة عالمياً
 window.Alpine = Alpine;
 window.Chart = Chart;
 window.Swiper = Swiper;
 window.AOS = AOS;
 
-// بدء Alpine
-Alpine.start();
+// ❌ لا تستدعِ Alpine.start() — Livewire يفعلها
+// ✅ إن أردت تسجيل مكونات Alpine استخدم alpine:init:
+document.addEventListener('alpine:init', () => {
+    // window.Alpine.data('myComponent', () => ({ ... }))
+});
 
 console.log('🚀 جميع المكتبات تم تحميلها!');

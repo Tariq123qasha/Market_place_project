@@ -34,13 +34,118 @@ class PaymentGatewayController extends Controller
     // =====================================================================
     // 1) INDEX
     // =====================================================================
-    public function index(): View
+  
+    public function index(Request $request)
     {
-        $gateways = PaymentGateway::orderBy('position')
-            ->orderBy('id')
-            ->paginate(20);
+        // 1. بناء الاستعلام (منع N+1 لا ينطبق هنا كثيراً لكن نستخدمه للفلترة)
+        $query = PaymentGateway::query()
+            ->when($request->filled('search'), function ($q) use ($request) {
+                $search = trim($request->search);
+                $q->where('name', 'like', "%{$search}%")
+                  ->orWhere('display_name', 'like', "%{$search}%");
+            })
+            ->when($request->filled('is_active'), fn($q) => $q->where('is_active', $request->is_active === '1'))
+            ->when($request->filled('is_sandbox'), fn($q) => $q->where('is_sandbox', $request->is_sandbox === '1'));
 
-        return view('admin.payment-gateways.index', compact('gateways'));
+        $gateways = (clone $query)->orderBy('position')->orderBy('id')->paginate(15)->withQueryString();
+
+        // 2. الإحصائيات
+        $statsRow = (clone $query)->reorder()->selectRaw("
+            COUNT(*) as total,
+            SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active,
+            SUM(CASE WHEN is_sandbox = 1 THEN 1 ELSE 0 END) as sandbox,
+            SUM(CASE WHEN is_active = 0 THEN 1 ELSE 0 END) as inactive
+        ")->first();
+
+        $stats = [
+            'total'    => (int) ($statsRow->total ?? 0),
+            'active'   => (int) ($statsRow->active ?? 0),
+            'sandbox'  => (int) ($statsRow->sandbox ?? 0),
+            'inactive' => (int) ($statsRow->inactive ?? 0),
+        ];
+
+        // 3. المخططات
+        $statusChart = [
+            ['name' => 'نشطة', 'value' => $stats['active'], 'itemStyle' => ['color' => '#10b981']],
+            ['name' => 'معطلة', 'value' => $stats['inactive'], 'itemStyle' => ['color' => '#f43f5e']],
+        ];
+
+        $envChart = [
+            ['name' => 'إنتاجي', 'value' => $stats['total'] - $stats['sandbox'], 'itemStyle' => ['color' => '#3b82f6']],
+            ['name' => 'تجريبي', 'value' => $stats['sandbox'], 'itemStyle' => ['color' => '#f59e0b']],
+        ];
+
+        $chartData = ['status' => $statusChart, 'environment' => $envChart];
+
+        // 4. استجابة AJAX
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'html'      => view('admin.payment-gateways._grid', compact('gateways'))->render(),
+                'stats'     => $stats,
+                'chartData' => $chartData,
+            ]);
+        }
+
+        return view('admin.payment-gateways.index', compact('gateways', 'stats', 'chartData'));
+    }
+
+    // ... (احتفظ بدوال create, store, edit, update كما هي)
+
+    // 5. تحديث دالة التفعيل لدعم AJAX
+    public function toggle(Request $request, PaymentGateway $paymentGateway)
+    {
+        try {
+            $newState = !$paymentGateway->is_active;
+
+            if ($paymentGateway->code === 'cod' && !$newState) {
+                if ($request->ajax()) return response()->json(['success' => false, 'message' => 'لا يمكن تعطيل بوابة الدفع عند الاستلام.'], 422);
+                return back()->with('error', 'لا يمكن تعطيل بوابة الدفع عند الاستلام.');
+            }
+
+            $paymentGateway->update(['is_active' => $newState]);
+
+            if ($request->ajax()) {
+                return response()->json(['success' => true, 'message' => $newState ? 'تم تفعيل البوابة' : 'تم تعطيل البوابة']);
+            }
+
+            return back()->with('success', $newState ? 'تم تفعيل البوابة' : 'تم تعطيل البوابة');
+        } catch (\Throwable $e) {
+            if ($request->ajax()) return response()->json(['success' => false, 'message' => 'فشل تغيير الحالة'], 500);
+            return back()->with('error', 'فشل تغيير الحالة');
+        }
+    }
+
+    // 6. تحديث دالة الحذف لدعم AJAX
+    public function destroy(Request $request, PaymentGateway $paymentGateway)
+    {
+        try {
+            if ($paymentGateway->transactions()->exists()) {
+                if ($request->ajax()) return response()->json(['success' => false, 'message' => 'لا يمكن حذف بوابة مرتبطة بمعاملات.'], 422);
+                return back()->with('error', 'لا يمكن حذف بوابة مرتبطة بمعاملات.');
+            }
+
+            if (in_array($paymentGateway->code, self::KEYLESS_GATEWAYS, true)) {
+                if ($request->ajax()) return response()->json(['success' => false, 'message' => 'لا يمكن حذف بوابة الدفع عند الاستلام.'], 422);
+                return back()->with('error', 'لا يمكن حذف بوابة الدفع عند الاستلام.');
+            }
+
+            $activeCount = PaymentGateway::where('is_active', true)->whereNotIn('code', self::KEYLESS_GATEWAYS)->count();
+            if ($paymentGateway->is_active && $activeCount <= 1) {
+                if ($request->ajax()) return response()->json(['success' => false, 'message' => 'لا يمكن حذف البوابة النشطة الوحيدة.'], 422);
+                return back()->with('error', 'لا يمكن حذف البوابة النشطة الوحيدة.');
+            }
+
+            $paymentGateway->delete();
+
+            if ($request->ajax()) {
+                return response()->json(['success' => true, 'message' => 'تم حذف البوابة بنجاح']);
+            }
+
+            return redirect()->route('admin.payment-gateways.index')->with('success', 'تم حذف البوابة');
+        } catch (\Throwable $e) {
+            if ($request->ajax()) return response()->json(['success' => false, 'message' => 'فشل الحذف'], 500);
+            return back()->with('error', 'فشل الحذف');
+        }
     }
 
     // =====================================================================
@@ -273,95 +378,5 @@ class PaymentGatewayController extends Controller
         }
     }
 
-    // =====================================================================
-    // 6) TOGGLE
-    // =====================================================================
-    public function toggle(PaymentGateway $paymentGateway): RedirectResponse
-    {
-        try {
-            $newState = !$paymentGateway->is_active;
 
-            // ✅ COD → لا يمكن تعطيلها (أساسية للدفع عند الاستلام)
-            if ($paymentGateway->code === 'cod' && !$newState) {
-                return back()->with('error', 'لا يمكن تعطيل بوابة الدفع عند الاستلام.');
-            }
-
-            $paymentGateway->update(['is_active' => $newState]);
-
-            Log::info('Payment gateway toggled', [
-                'gateway_id' => $paymentGateway->id,
-                'code'       => $paymentGateway->code,
-                'is_active'  => $newState,
-                'admin'      => auth()->id(),
-            ]);
-
-            $status = $newState
-                ? 'تم تفعيل البوابة ✅'
-                : 'تم تعطيل البوابة ⏸️';
-
-            return back()->with('success', $status);
-
-        } catch (\Throwable $e) {
-            Log::error('Failed to toggle gateway', [
-                'gateway_id' => $paymentGateway->id,
-                'error'      => $e->getMessage(),
-            ]);
-
-            return back()->with('error', 'فشل تغيير حالة البوابة');
-        }
-    }
-
-    // =====================================================================
-    // 7) DESTROY
-    // =====================================================================
-    public function destroy(PaymentGateway $paymentGateway): RedirectResponse
-    {
-        try {
-            // ✅ حماية 1: منع حذف بوابة مرتبطة بمعاملات
-            if ($paymentGateway->transactions()->exists()) {
-                Log::warning('Attempted to delete gateway with transactions', [
-                    'gateway_id' => $paymentGateway->id,
-                    'code'       => $paymentGateway->code,
-                    'admin'      => auth()->id(),
-                ]);
-
-                return back()->with('error', 'لا يمكن حذف بوابة مرتبطة بمعاملات. قم بتعطيلها بدلاً من ذلك.');
-            }
-
-            // ✅ حماية 2: منع حذف بوابة COD
-            if (in_array($paymentGateway->code, self::KEYLESS_GATEWAYS, true)) {
-                return back()->with('error', 'لا يمكن حذف بوابة الدفع عند الاستلام (أساسية في النظام).');
-            }
-
-            // ✅ حماية 3: منع حذف البوابة النشطة الوحيدة
-            $activeCount = PaymentGateway::where('is_active', true)
-                ->whereNotIn('code', self::KEYLESS_GATEWAYS)
-                ->count();
-
-            if ($paymentGateway->is_active && $activeCount <= 1) {
-                return back()->with('error', 'لا يمكن حذف البوابة النشطة الوحيدة. فعّل بوابة أخرى أولاً.');
-            }
-
-            $code = $paymentGateway->code;
-
-            $paymentGateway->delete();
-
-            Log::warning('Payment gateway deleted', [
-                'code'  => $code,
-                'admin' => auth()->id(),
-            ]);
-
-            return redirect()
-                ->route('admin.payment-gateways.index')
-                ->with('success', "تم حذف بوابة {$code} بنجاح");
-
-        } catch (\Throwable $e) {
-            Log::error('Failed to delete gateway', [
-                'gateway_id' => $paymentGateway->id,
-                'error'      => $e->getMessage(),
-            ]);
-
-            return back()->with('error', 'فشل حذف البوابة');
-        }
-    }
 }

@@ -4,9 +4,10 @@
     <meta charset="utf-8">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="theme-color" content="#6366f1">
     <meta name="color-scheme" content="light">
+
+    @livewireStyles
 
     @php
         /* ✅ Cache الإعدادات — يمنع 3 استعلامات DB في كل طلب */
@@ -84,6 +85,8 @@
     <title>@yield('title', $siteName) - {{ $siteName }}</title>
     <meta name="description" content="@yield('meta_description', $siteDescription)">
 
+    <link rel="stylesheet" href="{{ asset('css/design-system.css') }}">
+
     @if($siteFavicon)
         <link rel="icon" href="{{ $siteFavicon }}" type="image/x-icon">
     @endif
@@ -131,11 +134,12 @@
     {{-- Vite (Tailwind + Alpine + Custom bundle)                     --}}
     {{-- ✅ production: Vite فقط — لا CDN fallback                     --}}
     {{-- ✅ dev: Vite إن وُجد، وإلا CDN للتطوير السريع                 --}}
+    {{-- ⚠️  Alpine يُبدأ تلقائياً بواسطة Livewire — لا تستدعِ start()   --}}
     {{-- ═══════════════════════════════════════════════════════════════ --}}
     @if (file_exists(public_path('build/manifest.json')))
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     @elseif (app()->environment('local', 'development', 'testing'))
-        {{-- Fallback للتطوير فقط --}}
+        {{-- Fallback للتطوير فقط — بدون Alpine CDN (Livewire يتولى ذلك) --}}
         <script src="https://cdn.tailwindcss.com"></script>
         <script>
             tailwind.config = {
@@ -168,13 +172,10 @@
                 }
             }
         </script>
-        <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.1/dist/cdn.min.js"></script>
     @else
         {{-- Production بدون build — لا نُسقط المستخدمين على CDN البطيء --}}
-        @php(\Log::error('Vite manifest missing in production. Run: npm run build')); @endphp
+        {{ \Illuminate\Support\Facades\Log::error('Vite manifest missing in production. Run: npm run build') }}
     @endif
-
-
 
     {{-- custom.css — non-blocking لتفادي تأخير FCP --}}
     <link rel="stylesheet" href="{{ asset('css/custom.css') }}" media="print" onload="this.media='all'">
@@ -193,50 +194,52 @@
 
     @include('partials.footer')
     @include('partials.mobile-nav')
-  @php
-    $flashData = [];
-    foreach (['success', 'error', 'warning', 'info', 'status'] as $type) {
-        if ($msg = session($type)) {
-            $flashData[] = ['message' => $msg, 'type' => $type === 'status' ? 'info' : $type];
-        }
-    }
-    if ($errors->any()) {
-        // ✅ حدّ أقصى 3 أخطاء لتجنب فوضى واجهة المستخدم
-        foreach (array_slice($errors->all(), 0, 3) as $err) {
-            $flashData[] = ['message' => $err, 'type' => 'error'];
-        }
-    }
-@endphp
 
-<script>
-    window.__toastFlash = @json($flashData);
-</script>
+    @php
+        $flashData = [];
+        foreach (['success', 'error', 'warning', 'info', 'status'] as $type) {
+            if ($msg = session($type)) {
+                $flashData[] = ['message' => $msg, 'type' => $type === 'status' ? 'info' : $type];
+            }
+        }
+        if ($errors->any()) {
+            // ✅ حدّ أقصى 3 أخطاء لتجنب فوضى واجهة المستخدم
+            foreach (array_slice($errors->all(), 0, 3) as $err) {
+                $flashData[] = ['message' => $err, 'type' => 'error'];
+            }
+        }
+    @endphp
 
-@include('partials.toast')
-{{-- ═══ BadgeBus (Hook System) ═══ --}}
-<script src="{{ asset('js/badge-bus.js') }}"></script>
-{{-- ═══════════════════════════════════════════════════════════════ --}}
-{{-- 🔄 تحديث العدادات تلقائياً عند وجود flash message                 --}}
-{{-- يعمل لأي صفحة تُعيد redirect مع success/error                     --}}
-{{-- ═══════════════════════════════════════════════════════════════ --}}
-@if(session()->has('success') || session()->has('error') || session()->has('info'))
-    @push('scripts')
     <script>
-        document.addEventListener('DOMContentLoaded', () => {
-            // تأخير صغير للتأكد من تحميل BadgeBus
-            setTimeout(() => window.BadgeBus?.invalidate(), 100);
-        });
+        window.__toastFlash = @json($flashData);
     </script>
-    @endpush
-@endif
+
+    @include('partials.toast')
+
+    {{-- ═══ BadgeBus (Hook System) ═══ --}}
+    <script src="{{ asset('js/badge-bus.js') }}"></script>
+
+    {{-- ═══════════════════════════════════════════════════════════════ --}}
+    {{-- 🔄 تحديث العدادات تلقائياً عند وجود flash message                 --}}
+    {{-- يعمل لأي صفحة تُعيد redirect مع success/error                     --}}
+    {{-- ═══════════════════════════════════════════════════════════════ --}}
+    @if(session()->has('success') || session()->has('error') || session()->has('info'))
+        @push('scripts')
+        <script>
+            document.addEventListener('DOMContentLoaded', () => {
+                // تأخير صغير للتأكد من تحميل BadgeBus
+                setTimeout(() => window.BadgeBus?.invalidate(), 100);
+            });
+        </script>
+        @endpush
+    @endif
 
     {{-- ═══ Live Badges Module ═══ --}}
     @include('partials.live-badges')
-
+ <x-loader-button />
+   
     {{-- Scripts — كلها defer --}}
     <script src="{{ asset('js/custom.js') }}" defer></script>
-
-    @stack('scripts')
 
     {{-- Leaflet Tiles helper --}}
     <script>
@@ -281,5 +284,17 @@
         return { get layer() { return layer; } };
     };
     </script>
+
+    {{-- ═══════════════════════════════════════════════════════════════ --}}
+    {{-- ✅ Livewire Scripts — يحمّل Alpine ويبدأه تلقائياً            --}}
+    {{-- ⚠️  لا تستدعِ Alpine.start() في app.js — سيحدث تعارض           --}}
+    {{-- ═══════════════════════════════════════════════════════════════ --}}
+    @livewireScripts
+
+    {{-- ═══════════════════════════════════════════════════════════════ --}}
+    {{-- ✅ @stack('scripts') — بعد Livewire حتى تجد Alpine جاهزاً    --}}
+    {{-- ═══════════════════════════════════════════════════════════════ --}}
+    @stack('scripts')
+
 </body>
 </html>

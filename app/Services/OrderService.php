@@ -1103,15 +1103,46 @@ public function updateSubOrderStatus(
         // ─────────────────────────────────────────────
         // 4.1) تحديث الحالة
         // ─────────────────────────────────────────────
-        $subOrder->update(['status' => $newStatus]);
+   // ─────────────────────────────────────────────
+// 4.1) تحديث حالة الطلب الفرعي
+// ─────────────────────────────────────────────
 
-        match ($newStatus) {
-            'confirmed'  => $subOrder->update(['confirmed_at' => now()]),
-            'processing' => $subOrder->update(['processing_at' => now()]),
-            'shipped'    => $subOrder->update(['shipped_at' => now()]),
-            'delivered'  => $subOrder->update(['delivered_at' => now()]),
-            default      => null,
-        };
+$subOrder->update(['status' => $newStatus]);
+
+match ($newStatus) {
+    'confirmed'  => $subOrder->update(['confirmed_at' => now()]),
+    'processing' => $subOrder->update(['processing_at' => now()]),
+    'shipped'    => $subOrder->update(['shipped_at' => now()]),
+    'delivered'  => $subOrder->update(['delivered_at' => now()]),
+    default      => null,
+};
+
+// ─────────────────────────────────────────────
+// 4.1.1) تحديث عناصر الطلب عند التسليم
+// ─────────────────────────────────────────────
+
+if ($newStatus === 'delivered') {
+
+    $updatedItems = $subOrder->items()
+        ->whereIn('status', [
+            'pending',
+            'confirmed',
+            'processing',
+            'shipped',
+        ])
+        ->update([
+            'status'     => 'delivered',
+            'updated_at' => now(),
+        ]);
+
+    \Illuminate\Support\Facades\Log::info(
+        '✅ تم تحديث حالات عناصر الطلب عند التسليم',
+        [
+            'sub_order_id'  => $subOrder->id,
+            'updated_items' => $updatedItems,
+        ]
+    );
+}
 
         // ─────────────────────────────────────────────
         // 4.2) المخزون — مع فحص $skipInventory

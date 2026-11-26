@@ -1,0 +1,473 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\ReturnReason;
+use App\Models\ReturnRequest;
+use App\Services\ReturnService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\View\View;
+use App\Models\Branch;
+use Carbon\Carbon;
+use Carbon\CarbonPeriod;
+class ReturnController extends Controller
+{
+    public function __construct(protected ReturnService $returnService) {}
+
+   /**
+     * عرض جميع طلبات الإرجاع مع فلترة وإحصائيات.
+     */
+    public function index(Request $request)
+    {
+        // 1. بناء الاستعلام الأساسي (منع N+1)
+        $query = ReturnRequest::with(['product', 'customer.user', 'branch.user'])
+            ->when($request->filled('status'), fn($q) => $q->where('status', $request->status))
+            ->when($request->filled('request_type'), fn($q) => $q->where('request_type', $request->request_type))
+            ->when($request->filled('branch_id'), fn($q) => $q->where('branch_id', $request->branch_id))
+            ->when($request->filled('search'), function ($q) use ($request) {
+                $search = trim($request->search);
+                $q->where(function($sub) use ($search) {
+                    $sub->where('return_number', 'like', "%{$search}%")
+                        ->orWhereHas('product', fn($p) => $p->where('name', 'like', "%{$search}%"))
+                        ->orWhereHas('customer.user', fn($u) => $u->where('first_name', 'like', "%{$search}%")->orWhere('last_name', 'like', "%{$search}%"));
+                });
+            });
+
+        $returns = (clone $query)->latest()->paginate(20)->withQueryString();
+
+        // 2. الإحصائيات
+        $statsRow = (clone $query)->reorder()->selectRaw("
+            COUNT(*) as total,
+            SUM(CASE WHEN status = 'pending_review' THEN 1 ELSE 0 END) as pending,
+            SUM(CASE WHEN status = 'awaiting_return' THEN 1 ELSE 0 END) as approved,
+            SUM(CASE WHEN status = 'refunded' THEN 1 ELSE 0 END) as refunded
+        ")->first();
+
+        $stats = [
+            'total'    => (int) ($statsRow->total ?? 0),
+            'pending'  => (int) ($statsRow->pending ?? 0),
+            'approved' => (int) ($statsRow->approved ?? 0),
+            'refunded' => (int) ($statsRow->refunded ?? 0),
+        ];
+
+        // 3. قائمة الفروع
+        $branches = Branch::with('user')->get()->map(fn($b) => ['id' => (string)$b->id, 'name' => $b->user->full_name ?? 'فرع #'.$b->id])->toArray();
+
+        // 4. استجابة AJAX
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'html'  => view('admin.returns._table', compact('returns'))->render(),
+                'stats' => $stats,
+            ]);
+        }
+
+        return view('admin.returns.index', compact('returns', 'stats', 'branches'));
+    }
+// ═══════════════════════════════════════════════════════════════
+// إضافة في أعلى الملف
+// ═══════════════════════════════════════════════════════════════
+
+
+// ═══════════════════════════════════════════════════════════════
+// صفحة العرض (Show) - محسنة بجلب كل التفاصيل
+// ═══════════════════════════════════════════════════════════════
+public function show(ReturnRequest $returnRequest): View
+{
+    $returnRequest->load([
+        'product.images', 
+        'product.category',
+        'customer.user',
+        'branch.user',
+        'branch.store',
+        'activities.user:id,first_name,last_name',
+        'reason',
+        'replacementProduct.images',
+        'replacementVariant',
+        'refundTransaction',
+        'order', // إن وجد
+    ]);
+
+    return view('admin.returns.show', compact('returnRequest'));
+}
+
+// ═══════════════════════════════════════════════════════════════
+// صفحة التقارير (Reports) - 7 مخططات + فلترة شاملة
+// ═══════════════════════════════════════════════════════════════
+public function reports(Request $request)
+{
+    $range    = $request->get('range', 'month');
+    $dateFrom = $request->get('date_from');
+    $dateTo   = $request->get('date_to');
+
+    [$from, $to] = $this->resolveDateRange($range, $dateFrom, $dateTo);
+
+    $baseQuery = ReturnRequest::whereBetween('created_at', [$from, $to]);
+
+    // ═══ 1. الإحصائيات ═══
+    $stats = [
+        'total'        => (clone $baseQuery)->count(),
+        'pending'      => (clone $baseQuery)->whereIn('status', ['pending_review', 'escalated'])->count(),
+        'approved'     => (clone $baseQuery)->whereIn('status', ['awaiting_return', 'item_shipped_back', 'item_received', 'inspecting', 'approved'])->count(),
+        'rejected'     => (clone $baseQuery)->where('status', 'rejected')->count(),
+        'refunded'     => (clone $baseQuery)->where('status', 'refunded')->count(),
+        'replaced'     => (clone $baseQuery)->where('status', 'replaced')->count(),
+        'total_refund' => (float) (clone $baseQuery)->sum('refund_amount'),
+        'avg_days'     => 0,
+    ];
+
+    $completed = (clone $baseQuery)->whereIn('status', ['refunded', 'replaced', 'completed'])->get(['created_at', 'updated_at']);
+    if ($completed->count() > 0) {
+        $stats['avg_days'] = round($completed->avg(fn($r) => $r->created_at->diffInDays($r->updated_at)), 1);
+    }
+
+    // ═══ 2. الاتجاه الزمني ═══
+    $trendMap = (clone $baseQuery)->selectRaw('DATE(created_at) as date, COUNT(*) as count')
+        ->groupBy('date')->pluck('count', 'date');
+    $trendLabels = []; $trendData = [];
+    foreach (CarbonPeriod::create($from, $to) as $date) {
+        $d = $date->format('Y-m-d');
+        $trendLabels[] = $date->format('m-d');
+        $trendData[]   = (int) ($trendMap[$d] ?? 0);
+    }
+
+    // ═══ 3. توزيع الحالات ═══
+    $statusColors = [
+        'pending_review' => '#f59e0b', 'awaiting_return' => '#0ea5e9',
+        'item_shipped_back' => '#6366f1', 'item_received' => '#8b5cf6',
+        'inspecting' => '#06b6d4', 'approved' => '#10b981',
+        'rejected' => '#f43f5e', 'refunded' => '#10b981',
+        'replaced' => '#14b8a6', 'cancelled' => '#64748b',
+        'escalated' => '#f97316', 'completed' => '#059669',
+    ];
+    $statusDist = (clone $baseQuery)->selectRaw('status, COUNT(*) as count')
+        ->groupBy('status')->get()
+        ->map(fn($i) => [
+            'name'      => $this->getStatusLabel($i->status),
+            'value'     => $i->count,
+            'itemStyle' => ['color' => $statusColors[$i->status] ?? '#94a3b8'],
+        ])->toArray();
+
+    // ═══ 4. توزيع الأنواع ═══
+    $typeDist = (clone $baseQuery)->selectRaw('request_type, COUNT(*) as count')
+        ->groupBy('request_type')->get()
+        ->map(fn($i) => [
+            'name'      => $this->getTypeLabel($i->request_type),
+            'value'     => $i->count,
+            'itemStyle' => ['color' => ['return' => '#3b82f6', 'replacement' => '#a855f7', 'refund_only' => '#f97316'][$i->request_type] ?? '#94a3b8'],
+        ])->toArray();
+
+    // ═══ 5. أعلى 5 أسباب ═══
+    $topReasons = (clone $baseQuery)->selectRaw('return_reason_id, COUNT(*) as count')
+        ->whereNotNull('return_reason_id')->groupBy('return_reason_id')->orderByDesc('count')->limit(5)
+        ->with('reason:id,reason_ar')->get()
+        ->map(fn($i) => ['name' => $i->reason?->reason_ar ?? 'غير محدد', 'value' => $i->count])->toArray();
+
+    // ═══ 6. أعلى 5 فروع ═══
+    $byBranch = (clone $baseQuery)->selectRaw('branch_id, COUNT(*) as count')
+        ->groupBy('branch_id')->orderByDesc('count')->limit(5)
+        ->with('branch.user:id,first_name,last_name')->get()
+        ->map(fn($i) => ['name' => $i->branch?->user?->full_name ?? 'فرع #'.$i->branch_id, 'value' => $i->count])->toArray();
+
+    // ═══ 7. اتجاه الاسترداد ═══
+    $refundMap = (clone $baseQuery)->where('refund_amount', '>', 0)
+        ->selectRaw('DATE(created_at) as date, SUM(refund_amount) as total')
+        ->groupBy('date')->pluck('total', 'date');
+    $refundLabels = []; $refundData = [];
+    foreach (CarbonPeriod::create($from, $to) as $date) {
+        $d = $date->format('Y-m-d');
+        $refundLabels[] = $date->format('m-d');
+        $refundData[]   = (float) ($refundMap[$d] ?? 0);
+    }
+
+    // ═══ 8. معدل القبول ═══
+    $processed = $stats['approved'] + $stats['rejected'] + $stats['refunded'] + $stats['replaced'];
+    $approvalRate = $processed > 0 ? round((($processed - $stats['rejected']) / $processed) * 100) : 0;
+
+    // ═══ 9. جدول المرتجعات (للصفحة) ═══
+    $returns = (clone $baseQuery)->with(['product', 'customer.user', 'branch.user'])
+        ->latest()
+        ->paginate(10, ['*'], 'returns_page')
+        ->withQueryString();
+
+    // ═══ 10. آخر الطلبات (للسياق) ═══
+    $recentOrders = \App\Models\Order::with(['customer.user'])
+        ->latest()
+        ->take(5)
+        ->get();
+
+    // ═══ استجابة AJAX ═══
+    if ($request->ajax() || $request->expectsJson()) {
+        return response()->json([
+            'html'      => view('admin.returns._reports_content', compact('stats', 'returns', 'recentOrders','approvalRate'))->render(),
+            'chartData' => [
+                'stats'         => $stats,
+                'trendLabels'   => $trendLabels,
+                'trendData'     => $trendData,
+                'statusDist'    => $statusDist,
+                'typeDist'      => $typeDist,
+                'topReasons'    => $topReasons,
+                'byBranch'      => $byBranch,
+                'refundLabels'  => $refundLabels,
+                'refundData'    => $refundData,
+                'approvalRate'  => $approvalRate,
+            ],
+        ]);
+    }
+
+    return view('admin.returns.reports', array_merge(
+        compact('stats', 'returns', 'recentOrders', 'range', 'dateFrom', 'dateTo'),
+        compact(
+            'trendLabels', 'trendData', 'statusDist', 'typeDist',
+            'topReasons', 'byBranch', 'refundLabels', 'refundData', 'approvalRate'
+        )
+    ));
+}
+
+// ═══ Helper: تحديد النطاق الزمني ═══
+private function resolveDateRange(string $range, ?string $dateFrom, ?string $dateTo): array
+{
+    return match ($range) {
+        'today'  => [now()->startOfDay(), now()->endOfDay()],
+        'week'   => [now()->subDays(6)->startOfDay(), now()->endOfDay()],
+        'month'  => [now()->subDays(29)->startOfDay(), now()->endOfDay()],
+        'custom' => [
+            $dateFrom ? Carbon::parse($dateFrom)->startOfDay() : now()->startOfMonth(),
+            $dateTo   ? Carbon::parse($dateTo)->endOfDay()   : now()->endOfDay(),
+        ],
+        default  => [now()->startOfMonth(), now()->endOfDay()],
+    };
+}
+
+    /**
+     * قرار إداري (مقبول/مرفوض) مع دعم AJAX
+     */
+    public function decision(Request $request, ReturnRequest $returnRequest)
+    {
+        $request->validate([
+            'decision' => 'required|in:approve,reject',
+            'note' => 'nullable|string|max:1000',
+        ]);
+
+        try {
+            $this->returnService->adminDecision($returnRequest, $request->decision, $request->note);
+            
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => true, 'message' => 'تم تطبيق القرار الإداري بنجاح']);
+            }
+            return back()->with('success', 'تم تطبيق القرار الإداري');
+        } catch (\Exception $e) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return back()->with('error', $e->getMessage());
+        }
+    }
+
+    /**
+     * فرض استرداد إلزامي مع دعم AJAX
+     */
+    public function forceRefund(Request $request, ReturnRequest $returnRequest)
+    {
+        try {
+            $this->returnService->forceRefund($returnRequest);
+
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => true, 'message' => 'تم فرض الاسترداد الإلزامي']);
+            }
+            return back()->with('success', 'تم فرض الاسترداد الإلزامي');
+        } catch (\Exception $e) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return back()->with('error', $e->getMessage());
+        }
+    }
+
+    // دوال مساعدة للتسميات
+    private function getStatusLabel($status) {
+        return match($status) {
+            'pending_review' => 'قيد المراجعة', 'awaiting_return' => 'بانتظار الإرجاع',
+            'item_shipped_back' => 'تم الشحن', 'item_received' => 'تم الاستلام',
+            'inspecting' => 'جاري الفحص', 'approved' => 'مقبول',
+            'rejected' => 'مرفوض', 'refunded' => 'تم الاسترداد',
+            'replaced' => 'تم الاستبدال', 'cancelled' => 'ملغي',
+            'escalated' => 'متصاعد', 'completed' => 'مكتمل',
+            default => $status
+        };
+    }
+
+    private function getTypeLabel($type) {
+        return match($type) {
+            'return' => 'إرجاع', 'replacement' => 'استبدال', 'refund_only' => 'استرداد فقط', default => $type
+        };
+    }
+   
+
+    /**
+     * عرض نموذج إضافة سبب جديد.
+     */
+    public function createReason(): View
+    {
+        return view('admin.returns.reasons.create');
+    }
+
+
+
+   /**
+     * عرض قائمة أسباب الإرجاع مع دعم AJAX
+     */
+    public function reasons(Request $request)
+    {
+        // 1. بناء الاستعلام
+        $query = ReturnReason::query()
+            ->when($request->filled('search'), function ($q) use ($request) {
+                $search = trim($request->search);
+                $q->where(function($sub) use ($search) {
+                    $sub->where('reason_ar', 'like', "%{$search}%")
+                        ->orWhere('reason_en', 'like', "%{$search}%");
+                });
+            })
+            ->when($request->filled('category'), fn($q) => $q->where('category', $request->category))
+            ->when($request->filled('is_active'), fn($q) => $q->where('is_active', $request->is_active === '1'));
+
+        $reasons = (clone $query)->orderBy('position')->paginate(20)->withQueryString();
+
+        // 2. الإحصائيات
+        $statsRow = (clone $query)->reorder()->selectRaw("
+            COUNT(*) as total,
+            SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active,
+            SUM(CASE WHEN requires_images = 1 THEN 1 ELSE 0 END) as requires_images,
+            SUM(CASE WHEN requires_inspection = 1 THEN 1 ELSE 0 END) as requires_inspection
+        ")->first();
+
+        $stats = [
+            'total'               => (int) ($statsRow->total ?? 0),
+            'active'              => (int) ($statsRow->active ?? 0),
+            'requires_images'     => (int) ($statsRow->requires_images ?? 0),
+            'requires_inspection' => (int) ($statsRow->requires_inspection ?? 0),
+        ];
+
+        // 3. استجابة AJAX
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'html'  => view('admin.returns.reasons._table', compact('reasons'))->render(),
+                'stats' => $stats,
+            ]);
+        }
+
+        return view('admin.returns.reasons.index', compact('reasons', 'stats'));
+    }
+
+    /**
+     * حفظ سبب جديد (يدعم AJAX)
+     */
+    public function storeReason(Request $request)
+    {
+        $validated = $request->validate([
+            'reason_ar' => 'required|string|max:200',
+            'reason_en' => 'nullable|string|max:200',
+            'category' => 'required|in:defective,wrong_item,not_as_described,changed_mind,late_delivery,other',
+            'requires_images' => 'nullable|boolean',
+            'requires_inspection' => 'nullable|boolean',
+            'refund_shipping' => 'nullable|boolean',
+            'return_shipping_paid_by' => 'required|in:branch,customer,platform',
+            'max_days_from_delivery' => 'nullable|integer|min:1|max:30',
+            'position' => 'nullable|integer|min:0',
+        ]);
+
+        try {
+            ReturnReason::create([
+                'reason_ar' => $validated['reason_ar'],
+                'reason_en' => $validated['reason_en'] ?? null,
+                'category' => $validated['category'],
+                'requires_images' => $request->boolean('requires_images'),
+                'requires_inspection' => $request->boolean('requires_inspection'),
+                'refund_shipping' => $request->boolean('refund_shipping'),
+                'return_shipping_paid_by' => $validated['return_shipping_paid_by'],
+                'max_days_from_delivery' => $validated['max_days_from_delivery'] ?? null,
+                'position' => $validated['position'] ?? 0,
+                'is_active' => true,
+            ]);
+
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => true, 'message' => 'تم إضافة السبب بنجاح']);
+            }
+            return redirect()->route('admin.returns.reasons')->with('success', 'تم إضافة السبب بنجاح');
+
+        } catch (\Exception $e) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
+    /**
+     * تحديث سبب (يدعم AJAX)
+     */
+    public function updateReason(Request $request, ReturnReason $reason)
+    {
+        $validated = $request->validate([
+            'reason_ar' => 'required|string|max:200',
+            'reason_en' => 'nullable|string|max:200',
+            'category' => 'required|in:defective,wrong_item,not_as_described,changed_mind,late_delivery,other',
+            'requires_images' => 'nullable|boolean',
+            'requires_inspection' => 'nullable|boolean',
+            'refund_shipping' => 'nullable|boolean',
+            'return_shipping_paid_by' => 'required|in:branch,customer,platform',
+            'max_days_from_delivery' => 'nullable|integer|min:1|max:30',
+            'position' => 'nullable|integer|min:0',
+        ]);
+
+        try {
+            $reason->update([
+                'reason_ar' => $validated['reason_ar'],
+                'reason_en' => $validated['reason_en'] ?? null,
+                'category' => $validated['category'],
+                'requires_images' => $request->boolean('requires_images'),
+                'requires_inspection' => $request->boolean('requires_inspection'),
+                'refund_shipping' => $request->boolean('refund_shipping'),
+                'return_shipping_paid_by' => $validated['return_shipping_paid_by'],
+                'max_days_from_delivery' => $validated['max_days_from_delivery'] ?? null,
+                'position' => $validated['position'] ?? $reason->position,
+            ]);
+
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => true, 'message' => 'تم تحديث السبب بنجاح']);
+            }
+            return redirect()->route('admin.returns.reasons')->with('success', 'تم تحديث السبب بنجاح');
+
+        } catch (\Exception $e) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+            }
+            return back()->withInput()->with('error', $e->getMessage());
+        }
+    }
+
+    /**
+     * تعطيل/تفعيل سبب (يدعم AJAX)
+     */
+    public function toggleReason(Request $request, ReturnReason $reason)
+    {
+        try {
+            $reason->update(['is_active' => !$reason->is_active]);
+            $message = $reason->is_active ? 'تم تفعيل السبب' : 'تم تعطيل السبب';
+
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => true, 'message' => $message]);
+            }
+            return back()->with('success', $message);
+
+        } catch (\Exception $e) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+            }
+            return back()->with('error', $e->getMessage());
+        }
+    }
+}
+
+   

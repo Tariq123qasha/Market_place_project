@@ -37,7 +37,7 @@ class StoreUserRequest extends FormRequest
 
             'email' => [
                 'nullable', 'required_without:phone',
-                'email:rfc,dns', 'max:255',
+                'email:rfc', 'max:255',
                 Rule::unique('users', 'email')->whereNull('deleted_at'),
             ],
             'phone' => [

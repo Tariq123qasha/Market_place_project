@@ -19,7 +19,7 @@ use App\Http\Controllers\Customer\ShipmentController as CustomerShipmentControll
 use App\Http\Controllers\BannerTrackingController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\TicketController;
-use App\Http\Controllers\Customer\ReturnController;
+use App\Http\Controllers\Customer\ReturnController as ReturnController; 
 use App\Http\Controllers\WalletController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReportScheduleController;
@@ -336,10 +336,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/tickets/{ticket}/reopen', [TicketController::class, 'reopen'])->name('tickets.reopen');
     Route::post('/tickets/{ticket}/rate', [TicketController::class, 'rate'])->name('tickets.rate');
 });
-
 // ==================== المرتجعات ====================
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::prefix('returns')->name('customer.returns.')->group(function () {
+    // تم تغيير البادئة هنا من returns إلى my-returns
+    Route::prefix('my-returns')->name('customer.returns.')->group(function () {
         // القائمة
         Route::get('/', [ReturnController::class, 'index'])->name('index');
 
@@ -356,11 +356,11 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/{returnRequest}/cancel',
             [ReturnController::class, 'cancel'])->name('cancel');
 
-        // ✅ جديد: تسجيل شحن الإرجاع
+        // تسجيل شحن الإرجاع
         Route::post('/{returnRequest}/ship',
             [ReturnController::class, 'ship'])->name('ship');
 
-        // ✅ جديد: اختيار منتج بديل
+        // اختيار منتج بديل
         Route::post('/{returnRequest}/select-replacement',
             [ReturnController::class, 'selectReplacement'])->name('select-replacement');
 
@@ -476,6 +476,7 @@ Route::prefix('api/search')->name('api.search.')->group(function () {
     Route::delete('/history', [SearchController::class, 'clearHistory'])->name('history.clear');
     Route::get('/popular',  [SearchController::class, 'popular'])->name('popular');
 });
+Route::get('/admin/users/list-ajax', [App\Http\Controllers\Admin\UserController::class, 'getUsersListAjax'])->name('admin.users.list-ajax');
 // ═══════════════════════════════════════════════════════════════
 // 🔔 Badge Counts API — تحديث العدادات بدون reload
 // ═══════════════════════════════════════════════════════════════

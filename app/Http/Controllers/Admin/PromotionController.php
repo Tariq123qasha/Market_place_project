@@ -44,46 +44,174 @@ class PromotionController extends Controller
         'products',
         'rules',
     ];
+public function index(Request $request)
+{
+    // 1. بناء الاستعلام (Eager Loading — منع N+1)
+    $query = Promotion::with(['branch.store', 'branch.user', 'createdBy'])
+        ->when($request->filled('type'), fn($q) => $q->where('type', $request->type))
+        ->when($request->filled('scope_type'), fn($q) => $q->where('scope_type', $request->scope_type))
+        ->when($request->filled('branch_id'), function ($q) use ($request) {
+            if ($request->branch_id === 'platform') {
+                $q->whereNull('branch_id');
+            } else {
+                $q->where('branch_id', $request->branch_id);
+            }
+        })
+        ->when($request->filled('is_active'), fn($q) => $q->where('is_active', $request->is_active === '1'))
+        ->when($request->filled('search'), function ($q) use ($request) {
+            $search = trim($request->search);
+            $q->where(function ($sub) use ($search) {
+                $sub->where('name', 'like', "%{$search}%")
+                    ->orWhere('code', 'like', "%{$search}%");
+            });
+        });
 
-    // ═══════════════════════════════════════════════════════════
-    // 1) INDEX
-    // ═══════════════════════════════════════════════════════════
-    public function index(Request $request): View
-    {
-        $promotions = Promotion::with(['branch.store', 'branch.user', 'createdBy'])
-            ->when($request->type, fn($q) => $q->where('type', $request->type))
-            ->when($request->scope_type, fn($q) => $q->where('scope_type', $request->scope_type))
-            ->when($request->branch_id, fn($q) => $q->where('branch_id', $request->branch_id))
-            ->when($request->is_active !== null && $request->is_active !== '',
-                fn($q) => $q->where('is_active', (bool) $request->is_active))
-            ->when($request->search, function ($q) use ($request) {
-                $q->where(function ($sub) use ($request) {
-                    $sub->where('name', 'like', "%{$request->search}%")
-                        ->orWhere('code', 'like', "%{$request->search}%");
-                });
-            })
-            ->orderByDesc('priority')
-            ->latest()
-            ->paginate(20)
-            ->withQueryString();
+    $promotions = (clone $query)->orderByDesc('priority')->latest()->paginate(20)->withQueryString();
 
-        // ✅ إحصائيات
-        $stats = [
-            'total'      => Promotion::count(),
-            'active'     => Promotion::where('is_active', true)->count(),
-            'auto_apply' => Promotion::where('is_auto_apply', true)->count(),
-            'exclusive'  => Promotion::where('exclusive', true)->count(),
-            'platform'   => Promotion::whereNull('branch_id')->count(),
-            'branch'     => Promotion::whereNotNull('branch_id')->count(),
-        ];
+    // 2. الإحصائيات (استعلام واحد)
+    $statsRow = (clone $query)->reorder()->selectRaw("
+        COUNT(*) as total,
+        SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as active,
+        SUM(CASE WHEN is_auto_apply = 1 THEN 1 ELSE 0 END) as auto_apply,
+        SUM(CASE WHEN exclusive = 1 THEN 1 ELSE 0 END) as exclusive,
+        SUM(CASE WHEN branch_id IS NULL THEN 1 ELSE 0 END) as platform,
+        SUM(CASE WHEN branch_id IS NOT NULL THEN 1 ELSE 0 END) as branch
+    ")->first();
 
-        $branches = Branch::with('store', 'user')
-            ->where('status', 'active')
-            ->orderBy('id')
-            ->get();
+    $stats = [
+        'total'      => (int) ($statsRow->total ?? 0),
+        'active'     => (int) ($statsRow->active ?? 0),
+        'auto_apply' => (int) ($statsRow->auto_apply ?? 0),
+        'exclusive'  => (int) ($statsRow->exclusive ?? 0),
+        'platform'   => (int) ($statsRow->platform ?? 0),
+        'branch'     => (int) ($statsRow->branch ?? 0),
+    ];
 
-        return view('admin.promotions.index', compact('promotions', 'stats', 'branches'));
+    // 3. المخططات
+    $typeLabels = [
+        'percentage_discount'  => 'خصم نسبي',
+        'fixed_discount'       => 'خصم ثابت',
+        'buy_x_get_y'          => 'اشترِ X احصل Y',
+        'free_shipping'        => 'شحن مجاني',
+        'bundle_discount'      => 'خصم حزمة',
+        'tiered_discount'      => 'خصم متدرج',
+        'second_item_discount' => 'القطعة الثانية',
+        'volume_discount'      => 'خصم الكمية',
+        'cross_sell_discount'  => 'بيع متقاطع',
+        'cheapest_free'        => 'أرخص مجاناً',
+    ];
+    $typeColors = [
+        'percentage_discount'  => '#10b981', 'fixed_discount'       => '#3b82f6',
+        'buy_x_get_y'          => '#a855f7', 'free_shipping'        => '#06b6d4',
+        'bundle_discount'      => '#6366f1', 'tiered_discount'      => '#f59e0b',
+        'second_item_discount' => '#ec4899', 'volume_discount'      => '#14b8a6',
+        'cross_sell_discount'  => '#f97316', 'cheapest_free'        => '#f43f5e',
+    ];
+
+    $typeDistribution = (clone $query)->reorder()
+        ->selectRaw('type, count(*) as count')
+        ->groupBy('type')
+        ->get()
+        ->map(fn($item) => [
+            'name'      => $typeLabels[$item->type] ?? $item->type,
+            'value'     => (int) $item->count,
+            'itemStyle' => ['color' => $typeColors[$item->type] ?? '#64748b'],
+        ])->toArray();
+
+    $scopeDistribution = [
+        ['name' => 'المنصة', 'value' => $stats['platform'], 'itemStyle' => ['color' => '#8b5cf6']],
+        ['name' => 'الفروع', 'value' => $stats['branch'],   'itemStyle' => ['color' => '#6366f1']],
+    ];
+
+    $chartData = ['type' => $typeDistribution, 'scope' => $scopeDistribution];
+
+    // 4. جلب الفروع للبحث الذكي
+    $searchableBranches = Branch::with('store')
+        ->where('status', 'active')
+        ->orderBy('id')
+        ->get()
+        ->map(fn($b) => ['id' => (string) $b->id, 'name' => $b->store?->name ?? 'فرع #'.$b->id])
+        ->toArray();
+
+    // 5. خيارات فلتر الفرع/المنصة
+    $branchOptions = array_merge(
+        [['id' => 'platform', 'name' => '🌐 عروض المنصة فقط']],
+        $searchableBranches
+    );
+
+    // 6. استجابة AJAX
+    if ($request->ajax() || $request->expectsJson()) {
+        return response()->json([
+            'html'      => view('admin.promotions._table', compact('promotions'))->render(),
+            'stats'     => $stats,
+            'chartData' => $chartData,
+        ]);
     }
+
+    return view('admin.promotions.index', compact('promotions', 'stats', 'chartData', 'branchOptions'));
+}
+
+// ═══════════════════════════════════════════════════════════
+// دالة التفعيل مع دعم AJAX
+// ═══════════════════════════════════════════════════════════
+public function toggle(Request $request, Promotion $promotion)
+{
+    try {
+        $newState = !$promotion->is_active;
+
+        $promotion->update([
+            'is_active'            => $newState,
+            'is_manually_disabled' => !$newState,
+        ]);
+
+        Cache::forget('active_promotion_ids');
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $newState ? 'تم تفعيل العرض' : 'تم تعطيل العرض',
+            ]);
+        }
+
+        return back()->with('success', 'تم تغيير حالة العرض');
+
+    } catch (\Throwable $e) {
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['success' => false, 'message' => 'فشل تغيير الحالة'], 500);
+        }
+        return back()->with('error', 'فشل تغيير الحالة');
+    }
+}
+
+// ═══════════════════════════════════════════════════════════
+// دالة الحذف مع دعم AJAX
+// ═══════════════════════════════════════════════════════════
+public function destroy(Request $request, Promotion $promotion)
+{
+    try {
+        if ($promotion->usage()->exists()) {
+            if ($request->ajax() || $request->expectsJson()) {
+                return response()->json(['success' => false, 'message' => 'لا يمكن حذف عرض تم استخدامه'], 422);
+            }
+            return back()->with('error', 'لا يمكن حذف عرض تم استخدامه');
+        }
+
+        $promotion->delete();
+        Cache::forget('active_promotion_ids');
+
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'تم حذف العرض']);
+        }
+
+        return redirect()->route('admin.promotions.index')->with('success', 'تم حذف العرض');
+
+    } catch (\Throwable $e) {
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json(['success' => false, 'message' => 'فشل الحذف'], 500);
+        }
+        return back()->with('error', 'فشل الحذف');
+    }
+}
 
     // ═══════════════════════════════════════════════════════════
     // 2) CREATE
@@ -304,39 +432,7 @@ else {
         }
     }
 
-    // ═══════════════════════════════════════════════════════════
-    // 6) TOGGLE
-    // ═══════════════════════════════════════════════════════════
-    public function toggle(Promotion $promotion): RedirectResponse
-{
-    $newState = !$promotion->is_active;
-
-    $promotion->update([
-        'is_active' => $newState,
-        // ✅ إذا أُوقف يدوياً → ضع القفل. إذا أُعيد تفعيله → ارفع القفل
-        'is_manually_disabled' => !$newState,
-    ]);
-
-    Cache::forget('active_promotion_ids');
-
-    return back()->with('success', 'تم تغيير حالة العرض');
-}
-
-    // ═══════════════════════════════════════════════════════════
-    // 7) DESTROY
-    // ═══════════════════════════════════════════════════════════
-    public function destroy(Promotion $promotion): RedirectResponse
-    {
-        if ($promotion->usage()->exists()) {
-            return back()->with('error', 'لا يمكن حذف عرض تم استخدامه');
-        }
-
-        $promotion->delete();
-\Illuminate\Support\Facades\Cache::forget('active_promotion_ids');
-        return redirect()
-            ->route('admin.promotions.index')
-            ->with('success', 'تم حذف العرض');
-    }
+  
 
     // ═══════════════════════════════════════════════════════════
     // 8) BULK COUPON GENERATION
@@ -398,7 +494,19 @@ else {
             default                => 'percentage',
         };
     }
+public function show(Promotion $promotion): View
+{
+    // تحميل العلاقات اللازمة لتجنب N+1
+    $promotion->load(['rules', 'branch.store', 'branch.user', 'createdBy']);
+    
+    // إحصائيات الاستخدام
+    $usageCount = $promotion->usage()->count();
+    $usagePercentage = $promotion->usage_limit_total 
+        ? min(100, round(($usageCount / $promotion->usage_limit_total) * 100)) 
+        : 0;
 
+    return view('admin.promotions.show', compact('promotion', 'usageCount', 'usagePercentage'));
+}
     /**
      * ✅ تحديد discount_value
      */

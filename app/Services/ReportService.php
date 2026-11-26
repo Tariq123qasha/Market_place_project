@@ -714,4 +714,87 @@ class ReportService
             ]
         );
     }
+        /**
+     * ✅ مخطط أفضل الفروع (أعلى 5)
+     */
+    public function getTopBranchesChart(int $limit = 5): array
+    {
+        return $this->getTopBranches($limit)
+            ->map(fn($b) => [
+                'name'  => \Illuminate\Support\Str::limit($b->store->name ?? 'فرع', 15),
+                'value' => (float) ($b->total_sales ?? 0)
+            ])->toArray();
+    }
+
+    /**
+     * ✅ مخطط أفضل المنتجات (أعلى 5)
+     */
+    public function getTopProductsChart(int $limit = 5): array
+    {
+        return $this->getTopProducts($limit)
+            ->map(fn($p) => [
+                'name'  => \Illuminate\Support\Str::limit($p->name, 15),
+                'value' => (float) ($p->total_revenue ?? 0)
+            ])->toArray();
+    }
+        /**
+     * ✅ مخطط مبيعات التصنيفات (أعلى 5)
+     */
+    public function getCategorySalesChart(?string $range = null, ?string $dateFrom = null, ?string $dateTo = null): array
+    {
+        [$from, $to] = $this->getDateRangeFromRequest($range, $dateFrom, $dateTo);
+
+        $data = DB::table('order_items')
+            ->join('sub_orders', 'sub_orders.id', '=', 'order_items.sub_order_id')
+            ->join('products', 'products.id', '=', 'order_items.product_id')
+            ->join('categories', 'categories.id', '=', 'products.category_id')
+            ->whereBetween('sub_orders.created_at', [$from, $to])
+            ->where('sub_orders.status', '!=', 'cancelled')
+            ->selectRaw('categories.name as name, SUM(order_items.line_total) as value')
+            ->groupBy('categories.name')
+            ->orderByDesc('value')
+            ->limit(5)
+            ->get();
+
+        return $data->map(fn($item) => ['name' => $item->name, 'value' => (float) $item->value])->toArray();
+    }
+
+    /**
+     * ✅ مخطط نمو المستخدمين (آخر 30 يوم)
+     */
+    public function getUserGrowthChart(int $days = 30): array
+    {
+        $from = now()->subDays($days - 1)->startOfDay();
+        $to = now()->endOfDay();
+
+        $users = User::whereBetween('created_at', [$from, $to])
+            ->selectRaw('DATE(created_at) as date, COUNT(*) as count')
+            ->groupBy('date')
+            ->get()
+            ->keyBy('date');
+
+        $labels = [];
+        $data = [];
+
+        foreach (CarbonPeriod::create($from, $to) as $date) {
+            $dateStr = $date->format('Y-m-d');
+            $labels[] = $dateStr;
+            $data[] = (int) ($users[$dateStr]->count ?? 0);
+        }
+
+        return ['labels' => $labels, 'data' => $data];
+    }
+
+    /**
+     * ✅ مخطط توزيع حالات الفروع
+     */
+    public function getBranchStatusChart(): array
+    {
+        return [
+            ['name' => 'نشط', 'value' => Branch::where('status', 'active')->count(), 'itemStyle' => ['color' => '#10b981']],
+            ['name' => 'قيد المراجعة', 'value' => Branch::where('status', 'pending')->count(), 'itemStyle' => ['color' => '#f59e0b']],
+            ['name' => 'موقوف', 'value' => Branch::where('status', 'suspended')->count(), 'itemStyle' => ['color' => '#f97316']],
+            ['name' => 'محظور', 'value' => Branch::where('status', 'banned')->count(), 'itemStyle' => ['color' => '#f43f5e']],
+        ];
+    }
 }

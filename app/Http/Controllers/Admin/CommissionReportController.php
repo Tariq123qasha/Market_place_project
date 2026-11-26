@@ -4,43 +4,64 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\CommissionTransaction;
-use App\Models\BranchEarning;
+use App\Models\Branch;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class CommissionReportController extends Controller
 {
-    /**
-     * عرض تقرير العمولات.
-     */
-    public function index(Request $request): View
+    public function index(Request $request)
     {
-        $dateFrom = $request->date_from ?? now()->startOfMonth();
-        $dateTo = $request->date_to ?? now()->endOfMonth();
+        // 1. إعداد التواريخ (الافتراضي: الشهر الحالي)
+        $dateFrom = $request->date_from ?? now()->startOfMonth()->format('Y-m-d');
+        $dateTo = $request->date_to ?? now()->endOfMonth()->format('Y-m-d');
 
-        $commissions = CommissionTransaction::with(['subOrder.order', 'branch.user'])
-            ->whereBetween('created_at', [$dateFrom, $dateTo])
-            ->when($request->branch_id, fn($q) => $q->where('branch_id', $request->branch_id))
-            ->latest()
-            ->paginate(20);
+        // 2. الاستعلام الأساسي
+        $query = CommissionTransaction::with(['subOrder.order', 'branch.user'])
+            ->whereDate('created_at', '>=', $dateFrom)
+            ->whereDate('created_at', '<=', $dateTo)
+            ->when($request->filled('branch_id'), fn($q) => $q->where('branch_id', $request->branch_id));
 
+        // 3. جلب البيانات
+        $commissions = (clone $query)->latest()->paginate(20);
+
+        // قائمة الفروع للبحث الذكي
+        $searchableBranches = Branch::with('user')
+            ->get()
+            ->map(fn($b) => ['id' => (string) $b->id, 'name' => $b->user->full_name ?? 'فرع #'.$b->id])
+            ->toArray();
+
+        // 4. الإحصائيات
         $summary = [
-            'total_commissions' => CommissionTransaction::whereBetween('created_at', [$dateFrom, $dateTo])->sum('commission_amount'),
-            'total_orders' => CommissionTransaction::whereBetween('created_at', [$dateFrom, $dateTo])->count(),
-            'average_rate' => CommissionTransaction::whereBetween('created_at', [$dateFrom, $dateTo])->avg('commission_rate') ?? 0,
+            'total_commissions' => (clone $query)->sum('commission_amount'),
+            'total_orders'      => (clone $query)->count(),
+            'average_rate'      => (clone $query)->avg('commission_rate') ?? 0,
         ];
 
-        $topBranches = CommissionTransaction::with('branch.store')
-            ->whereBetween('created_at', [$dateFrom, $dateTo])
-            ->selectRaw('branch_id, SUM(commission_amount) as total_commission')
-            ->groupBy('branch_id')
-            ->orderByDesc('total_commission')
-            ->take(5)
+        // 5. المخططات (العمولات اليومية)
+        $dailyCommissions = (clone $query)
+            ->selectRaw('DATE(created_at) as date, SUM(commission_amount) as total')
+            ->groupBy('date')
+            ->orderBy('date')
             ->get();
 
-        $branches = \App\Models\Branch::with('user')->get();
+        $chartData = [
+            'daily' => [
+                'categories' => $dailyCommissions->pluck('date')->map(fn($d) => \Carbon\Carbon::parse($d)->format('m-d'))->toArray(),
+                'values'     => $dailyCommissions->pluck('total')->map(fn($v) => (float) $v)->toArray(),
+            ]
+        ];
 
-        return view('admin.commissions.reports.index', compact('commissions', 'summary', 'topBranches', 'branches'));
+        // 6. استجابة AJAX
+        if ($request->ajax() || $request->expectsJson()) {
+            return response()->json([
+                'html'      => view('admin.commissions.reports._table', compact('commissions'))->render(),
+                'stats'     => $summary,
+                'chartData' => $chartData,
+            ]);
+        }
+
+        return view('admin.commissions.reports.index', compact('commissions', 'summary', 'chartData', 'searchableBranches', 'dateFrom', 'dateTo'));
     }
 
     /**
@@ -53,6 +74,7 @@ class CommissionReportController extends Controller
 
         $commissions = CommissionTransaction::with(['subOrder', 'branch.user'])
             ->whereBetween('created_at', [$dateFrom, $dateTo])
+            ->when($request->branch_id, fn($q) => $q->where('branch_id', $request->branch_id))
             ->get();
 
         $filename = 'commissions-' . now()->format('Y-m-d-His') . '.csv';

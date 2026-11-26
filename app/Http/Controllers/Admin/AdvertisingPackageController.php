@@ -4,21 +4,103 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AdvertisingPackage;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class AdvertisingPackageController extends Controller
 {
-    public function index(): View
+    public function index(Request $request)
     {
-        $packages = AdvertisingPackage::withCount('purchases')
+        // 1. بناء الاستعلام الأساسي (لتطبيق الفلاتر على كل شيء)
+        $baseQuery = AdvertisingPackage::query();
+
+        if ($request->filled('search')) {
+            $baseQuery->where('name', 'like', '%' . $request->search . '%');
+        }
+        if ($request->filled('type')) {
+            $baseQuery->where('type', $request->type);
+        }
+        if ($request->filled('status')) {
+            $baseQuery->where('is_active', $request->status === 'active');
+        }
+
+        // 2. جلب البيانات للجدول
+        $packages = (clone $baseQuery)->withCount('purchases')
             ->withSum('purchases', 'amount')
             ->orderBy('position')
             ->paginate(20);
 
-        return view('admin.advertising.packages.index', compact('packages'));
+        // 3. الإحصائيات (مفلترة)
+        $stats = [
+            'total'     => (clone $baseQuery)->count(),
+            'active'    => (clone $baseQuery)->where('is_active', true)->count(),
+            'inactive'  => (clone $baseQuery)->where('is_active', false)->count(),
+            'revenue'   => (clone $baseQuery)->withSum('purchases', 'amount')->get()->sum('purchases_sum_amount'),
+        ];
+
+        // 4. المخططات البيانية (مفلترة)
+        $typeConfig = [
+            'featured_products' => 'منتجات',
+            'featured_store'    => 'متجر',
+            'banner'            => 'بنر',
+            'search_priority'   => 'أولوية بحث',
+        ];
+
+        $typeDistribution = (clone $baseQuery)->selectRaw('type, count(*) as count')
+            ->groupBy('type')
+            ->get()
+            ->map(fn($item) => [
+                'name' => $typeConfig[$item->type] ?? $item->type,
+                'value' => $item->count
+            ]);
+
+        $chartData = [
+            'type' => $typeDistribution->toArray(),
+        ];
+
+        // 5. استجابة AJAX
+        if ($request->ajax()) {
+            return response()->json([
+                'html'      => view('admin.advertising.packages._table', compact('packages'))->render(),
+                'stats'     => $stats,
+                'chartData' => $chartData,
+            ]);
+        }
+
+        return view('admin.advertising.packages.index', compact('packages', 'stats', 'chartData'));
     }
+
+    // ... باقي الدوال كما هي ...
+
+  public function toggle(Request $request, AdvertisingPackage $package)
+{
+    $package->update(['is_active' => !$package->is_active]);
+
+    if ($request->ajax()) {
+        return response()->json(['success' => true, 'message' => 'تم تغيير حالة الباقة بنجاح']);
+    }
+    return back()->with('success', 'تم تغيير حالة الباقة');
+}
+
+public function destroy(Request $request, AdvertisingPackage $package)
+{
+    if ($package->purchases()->where('status', 'active')->exists()) {
+        if ($request->ajax()) {
+            return response()->json(['success' => false, 'message' => 'لا يمكن حذف باقة لها مشتريات نشطة'], 422);
+        }
+        return back()->with('error', 'لا يمكن حذف باقة لها مشتريات نشطة');
+    }
+
+    $package->delete();
+
+    if ($request->ajax()) {
+        return response()->json(['success' => true, 'message' => 'تم حذف الباقة بنجاح']);
+    }
+    return redirect()->route('admin.advertising.packages.index')->with('success', 'تم حذف الباقة');
+}
+
+
+
 
     public function create(): View
     {
@@ -79,24 +161,6 @@ class AdvertisingPackageController extends Controller
         return back()->with('success', 'تم تحديث الباقة بنجاح');
     }
 
-    public function toggle(AdvertisingPackage $package): RedirectResponse
-    {
-        $package->update(['is_active' => !$package->is_active]);
-
-        return back()->with('success', 'تم تغيير حالة الباقة');
-    }
-
-    public function destroy(AdvertisingPackage $package): RedirectResponse
-    {
-        if ($package->purchases()->where('status', 'active')->exists()) {
-            return back()->with('error', 'لا يمكن حذف باقة لها مشتريات نشطة');
-        }
-
-        $package->delete();
-
-        return redirect()->route('admin.advertising.packages.index')
-            ->with('success', 'تم حذف الباقة');
-    }
 
     /**
      * التحقق من صحة بيانات الباقة.

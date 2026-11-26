@@ -25,6 +25,7 @@ class ReturnController extends Controller
     // ═══════════════════════════════════════════════════════════
     public function index(): View
     {
+      
         $returns = ReturnRequest::where('customer_id', auth()->user()->customer->id)
             ->with(['product.images', 'branch.user', 'branch.store', 'reason', 'subOrder'])
             ->latest()

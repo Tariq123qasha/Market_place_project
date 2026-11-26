@@ -145,7 +145,7 @@ class MenuBuilder
         $groups[] = ['label' => 'المالية', 'items' => [
             ['route' => 'admin.wallets.index',                'icon' => 'fa-wallet',      'title' => 'إدارة المحافظ',    'color' => 'emerald'],
             ['route' => 'admin.commissions.structures.index', 'icon' => 'fa-percent',     'title' => 'هياكل العمولات',   'color' => 'indigo'],
-            ['route' => 'admin.commissions.reports',          'icon' => 'fa-chart-bar',   'title' => 'تقرير العمولات',   'color' => 'emerald'],
+            ['route' => 'admin.commissions.reports.index',          'icon' => 'fa-chart-bar',   'title' => 'تقرير العمولات',   'color' => 'emerald'],
             ['route' => 'admin.subscriptions.plans.index',    'icon' => 'fa-crown',       'title' => 'خطط الاشتراك',     'color' => 'amber'],
             ['route' => 'admin.subscriptions.branches',       'icon' => 'fa-credit-card', 'title' => 'اشتراكات البائعين', 'color' => 'rose'],
             ['route' => 'admin.payment-gateways.index',       'icon' => 'fa-credit-card', 'title' => 'بوابات الدفع',     'color' => 'orange'],
@@ -216,7 +216,7 @@ class MenuBuilder
     }
 
     /* ═══════════════════════════════════════════════════════════════════
-       🏪 BRANCH MENU (بدون عدادات ديناميكية)
+       🏪 BRANCH MENU
        ═══════════════════════════════════════════════════════════════════ */
     protected function buildBranchMenu(User $user): array
     {
@@ -229,6 +229,7 @@ class MenuBuilder
             ['label' => 'المتجر', 'items' => [
                 ['route' => 'branch.orders.index',     'icon' => 'fa-clipboard-list', 'title' => 'طلبات المتجر',      'color' => 'purple'],
                 ['route' => 'branch.inventory.index',  'icon' => 'fa-boxes',          'title' => 'المخزون',           'color' => 'lime'],
+                ['route' => 'branch.pricing.index',    'icon' => 'fa-tags',           'title' => 'إدارة الأسعار',     'color' => 'violet', 'badge_key' => 'missing_cost'], // ✅ جديد
                 ['route' => 'branch.warehouses.index', 'icon' => 'fa-warehouse',      'title' => 'المستودعات',        'color' => 'amber'],
                 ['route' => 'branch.promotions.index', 'icon' => 'fa-ticket-alt',     'title' => 'العروض والكوبونات', 'color' => 'pink'],
                 ['route' => 'branch.reviews.index',    'icon' => 'fa-star',           'title' => 'مراجعات منتجاتي',   'color' => 'amber'],

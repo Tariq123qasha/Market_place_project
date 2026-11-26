@@ -40,10 +40,7 @@ class BranchService
         });
     }
 
-    /**
-     * الموافقة على البائع (من المشرف)
-     */
-    public function approve(Branch $branch, User $approvedBy): void
+       public function approve(Branch $branch, User $approvedBy): void
     {
         DB::transaction(function () use ($branch, $approvedBy) {
             $oldStatus = $branch->status;
@@ -54,21 +51,82 @@ class BranchService
                 'approved_by' => $approvedBy->id,
             ]);
 
-            // تحديث حالة المستخدم إلى نشط
-            $branch->user->update([
-                'status' => UserStatus::ACTIVE->value,
-            ]);
+            // ✅ حماية من الخطأ إذا كان المستخدم غير موجود
+            if ($branch->user) {
+                $branch->user->update(['status' => UserStatus::ACTIVE->value]);
+            }
 
-            // تحديث حالة المتجر إلى نشط
-            $branch->store->update([
-                'status' => 'active',
-            ]);
+            // ✅ حماية من الخطأ إذا كان المتجر غير موجود
+            if ($branch->store) {
+                $branch->store->update(['status' => 'active']);
+            }
 
-            // تسجيل في سجل التدقيق
             BranchAuditLog::log($branch, 'approved', 
                 ['status' => $oldStatus], 
                 ['status' => 'active'],
                 'تمت الموافقة على البائع'
+            );
+        });
+    }
+
+    public function suspend(Branch $branch, string $reason): void
+    {
+        DB::transaction(function () use ($branch, $reason) {
+            $oldStatus = $branch->status;
+            
+            $branch->update(['status' => 'suspended']);
+            
+            if ($branch->store) {
+                $branch->store->update(['status' => 'suspended']);
+            }
+
+            BranchAuditLog::log($branch, 'suspended',
+                ['status' => $oldStatus],
+                ['status' => 'suspended'],
+                $reason
+            );
+        });
+    }
+
+    public function ban(Branch $branch, string $reason): void
+    {
+        DB::transaction(function () use ($branch, $reason) {
+            $oldStatus = $branch->status;
+            
+            $branch->update(['status' => 'banned']);
+            
+            if ($branch->store) {
+                $branch->store->update(['status' => 'closed']);
+            }
+            
+            if ($branch->user) {
+                $branch->user->update(['status' => UserStatus::SUSPENDED->value]);
+            }
+
+            BranchAuditLog::log($branch, 'banned',
+                ['status' => $oldStatus],
+                ['status' => 'banned'],
+                $reason
+            );
+        });
+    }
+
+    public function reactivate(Branch $branch): void
+    {
+        DB::transaction(function () use ($branch) {
+            $branch->update(['status' => 'active']);
+            
+            if ($branch->store) {
+                $branch->store->update(['status' => 'active']);
+            }
+            
+            if ($branch->user) {
+                $branch->user->update(['status' => UserStatus::ACTIVE->value]);
+            }
+
+            BranchAuditLog::log($branch, 'reactivated',
+                ['status' => 'suspended'],
+                ['status' => 'active']
             );
         });
     }
@@ -92,55 +150,6 @@ class BranchService
         );
     }
 
-    /**
-     * تعليق البائع
-     */
-    public function suspend(Branch $branch, string $reason): void
-    {
-        $oldStatus = $branch->status;
-        
-        $branch->update(['status' => 'suspended']);
-        $branch->store->update(['status' => 'suspended']);
-
-        BranchAuditLog::log($branch, 'suspended',
-            ['status' => $oldStatus],
-            ['status' => 'suspended'],
-            $reason
-        );
-    }
-
-    /**
-     * حظر البائع
-     */
-    public function ban(Branch $branch, string $reason): void
-    {
-        $oldStatus = $branch->status;
-        
-        $branch->update(['status' => 'banned']);
-        $branch->store->update(['status' => 'closed']);
-        $branch->user->update(['status' => UserStatus::SUSPENDED->value]);
-
-        BranchAuditLog::log($branch, 'banned',
-            ['status' => $oldStatus],
-            ['status' => 'banned'],
-            $reason
-        );
-    }
-
-    /**
-     * إعادة تنشيط البائع
-     */
-    public function reactivate(Branch $branch): void
-    {
-        $branch->update(['status' => 'active']);
-        $branch->store->update(['status' => 'active']);
-        $branch->user->update(['status' => UserStatus::ACTIVE->value]);
-
-        BranchAuditLog::log($branch, 'reactivated',
-            ['status' => 'suspended'],
-            ['status' => 'active']
-        );
-    }
 
     /**
      * تحديث إعدادات المتجر

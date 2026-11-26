@@ -18,100 +18,188 @@ class ProductService
         protected SettingsService $settingsService
     ) {}
 
-   public function create(Branch $branch, array $data): Product
+public function create(Branch $branch, array $data): Product
 {
     return DB::transaction(function () use ($branch, $data) {
-        
+
+        $productType = $data['product_type'] ?? 'simple';
+        $isVariable = $productType === 'variable';
+
         $options = $data['options'] ?? [];
         $variants = $data['variants'] ?? [];
 
-        // 1. إذا لم يرسل خيارات ولا متغيرات (منتج بسيط)
-        if (empty($options) && empty($variants)) {
-            $options = [
-                [
-                    'name' => 'افتراضي',
-                    'display_type' => 'dropdown',
-                    'values' => [ ['value' => 'قياسي', 'color_hex' => null] ],
-                ],
-            ];
-            $variants = [
-                [
-                    'label' => 'قياسي',
-                    'sku' => $data['sku'] ?? 'DEFAULT-' . Str::random(6),
-                    'price' => $data['price'],
-                    'quantity' => $data['quantity'] ?? 0,
-                    'is_active' => true,
-                ],
-            ];
-        } 
-        // 2. إذا أرسل خيارات فقط بدون متغيرات (نحتفظ بخياراته ونصنع متغير افتراضي)
-        elseif (!empty($options) && empty($variants)) {
-            $variants = [
-                [
-                    'label' => 'قياسي',
-                    'sku' => $data['sku'] ?? 'DEFAULT-' . Str::random(6),
-                    'price' => $data['price'],
-                    'quantity' => $data['quantity'] ?? 0,
-                    'is_active' => true,
-                ],
-            ];
-        }
-        // 3. إذا أرسل متغيرات بدون خيارات (ننشئ خيارات تلقائياً)
-        elseif (empty($options) && !empty($variants)) {
-            $autoValues = [];
-            foreach ($variants as $v) {
-                $texts = $v['option_values_text'] ?? (isset($v['label']) ? explode(' / ', $v['label']) : []);
-                foreach ($texts as $t) {
-                    if (!in_array($t, $autoValues)) {
-                        $autoValues[] = $t;
-                    }
-                }
-            }
-            $options = [
-                [
-                    'name' => 'الخيار',
-                    'display_type' => 'dropdown',
-                    'values' => array_map(fn($val) => ['value' => $val, 'color_hex' => null], $autoValues)
-                ]
-            ];
+        /*
+        |--------------------------------------------------------------------------
+        | 1. المنتج البسيط
+        |--------------------------------------------------------------------------
+        | ننشئ متغيراً واحداً فقط.
+        | لا ننشئ ProductOption أو ProductOptionValue.
+        */
+        if (!$isVariable) {
+
+            $options = [];
+
+            $variants = [[
+                'label' => 'افتراضي',
+                'sku' => !empty($data['sku'])
+                    ? $data['sku']
+                    : 'DEFAULT-' . Str::upper(Str::random(8)),
+
+                'price' => $data['price'],
+                'compare_at_price' => $data['compare_at_price'] ?? null,
+                'cost_price' => $data['cost_price'] ?? null,
+                'quantity' => $data['quantity'] ?? 0,
+                'is_active' => true,
+            ]];
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | 2. المنتج المتغير
+        |--------------------------------------------------------------------------
+        */
+        else {
+
+            // خيارات موجودة دون متغيرات: إنشاء متغير افتراضي
+            if (!empty($options) && empty($variants)) {
+
+                $variants = [[
+                    'label' => 'افتراضي',
+                    'sku' => !empty($data['sku'])
+                        ? $data['sku']
+                        : 'DEFAULT-' . Str::upper(Str::random(8)),
+
+                    'price' => $data['price'],
+                    'compare_at_price' => $data['compare_at_price'] ?? null,
+                    'cost_price' => $data['cost_price'] ?? null,
+                    'quantity' => $data['quantity'] ?? 0,
+                    'is_active' => true,
+                ]];
+            }
+
+            // متغيرات موجودة دون خيارات: إنشاء الخيارات تلقائياً
+            elseif (empty($options) && !empty($variants)) {
+
+                $autoValues = [];
+
+                foreach ($variants as $variant) {
+
+                    $texts = $variant['option_values_text']
+                        ?? (isset($variant['label'])
+                            ? explode(' / ', $variant['label'])
+                            : []);
+
+                    foreach ($texts as $text) {
+
+                        $text = trim($text);
+
+                        if ($text !== '' && !in_array($text, $autoValues, true)) {
+                            $autoValues[] = $text;
+                        }
+                    }
+                }
+
+                if (!empty($autoValues)) {
+
+                    $options = [[
+                        'name' => 'الخيار',
+                        'display_type' => 'dropdown',
+                        'values' => array_map(
+                            fn ($value) => [
+                                'value' => $value,
+                                'color_hex' => null,
+                            ],
+                            $autoValues
+                        ),
+                    ]];
+                }
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | 3. إنشاء المنتج
+        |--------------------------------------------------------------------------
+        */
+
         $product = Product::create([
+
             'branch_id' => $branch->id,
             'store_id' => $branch->store->id,
+
             'name' => $data['name'],
             'slug' => Str::slug($data['name']) . '-' . time(),
+
             'short_description' => $data['short_description'] ?? null,
             'description' => $data['description'] ?? null,
+
             'sku' => $data['sku'] ?? null,
+
             'price' => $data['price'],
             'compare_at_price' => $data['compare_at_price'] ?? null,
             'cost_price' => $data['cost_price'] ?? null,
-            'product_type' => $data['product_type'] ?? 'simple',
-            'has_variants' => count($variants) > 1 || !empty($data['options']),
+
+            'product_type' => $productType,
+
+            // المنتج البسيط لا يمتلك متغيرات متعددة
+            'has_variants' => $isVariable
+                && (count($variants) > 1 || !empty($options)),
+
             'weight' => $data['weight'] ?? null,
             'length' => $data['length'] ?? null,
             'width' => $data['width'] ?? null,
             'height' => $data['height'] ?? null,
+
             'category_id' => $data['category_id'] ?? null,
             'brand_id' => $data['brand_id'] ?? null,
+
             'status' => $data['status'] ?? 'draft',
             'is_featured' => $data['is_featured'] ?? false,
+
             'meta_title' => $data['meta_title'] ?? null,
             'meta_description' => $data['meta_description'] ?? null,
         ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | 4. الصور
+        |--------------------------------------------------------------------------
+        */
 
         if (!empty($data['images'])) {
             $this->uploadImages($product, $data['images']);
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | 5. إنشاء المتغيرات والخيارات
+        |--------------------------------------------------------------------------
+        */
+
         $this->createVariants($product, $options, $variants);
+
+        /*
+        |--------------------------------------------------------------------------
+        | 6. خصائص المنتج
+        |--------------------------------------------------------------------------
+        */
 
         if (!empty($data['attributes'])) {
             $this->saveProductAttributes($product, $data['attributes']);
         }
 
-        ProductAuditLog::log($product, 'created', null, $product->toArray());
+        /*
+        |--------------------------------------------------------------------------
+        | 7. سجل العمليات
+        |--------------------------------------------------------------------------
+        */
+
+        ProductAuditLog::log(
+            $product,
+            'created',
+            null,
+            $product->toArray()
+        );
 
         return $product->fresh([
             'variants',
@@ -124,59 +212,127 @@ class ProductService
 }
 public function update(Product $product, array $data): Product
 {
-    $oldValues = $product->only(['name', 'price', 'status', 'description']);
+    return DB::transaction(function () use ($product, $data) {
 
-    $product->update([
-        'name'              => $data['name'] ?? $product->name,
-        'short_description' => $data['short_description'] ?? $product->short_description,
-        'description'       => $data['description'] ?? $product->description,
-        'sku'               => $data['sku'] ?? $product->sku,
-        'price'             => $data['price'] ?? $product->price,
-        'compare_at_price'  => $data['compare_at_price'] ?? $product->compare_at_price,
-        'cost_price'        => $data['cost_price'] ?? $product->cost_price,
-        'product_type'      => $data['product_type'] ?? $product->product_type,
-        'weight'            => $data['weight'] ?? $product->weight,
-        'length'            => $data['length'] ?? $product->length,
-        'width'             => $data['width'] ?? $product->width,
-        'height'            => $data['height'] ?? $product->height,
-        'category_id'       => $data['category_id'] ?? $product->category_id,
-        'brand_id'          => $data['brand_id'] ?? $product->brand_id,
-        'status'            => $data['status'] ?? $product->status,
-        'is_featured'       => $data['is_featured'] ?? $product->is_featured,
-        'meta_title'        => $data['meta_title'] ?? $product->meta_title,
-        'meta_description'  => $data['meta_description'] ?? $product->meta_description,
-    ]);
+        $product->refresh();
 
-    if (!empty($data['images'])) {
-        $this->uploadImages($product, $data['images']);
-    }
+        $oldValues = $product->only([
+            'name',
+            'price',
+            'status',
+            'description',
+            'product_type',
+        ]);
 
-    $options = $data['options'] ?? [];
-    $variants = $data['variants'] ?? [];
-    $deletedVariantIds = $data['deleted_variant_ids'] ?? []; // ✅ استخراج IDs المحذوفة
+        $oldProductType = $product->product_type;
+        $newProductType = $data['product_type'] ?? $oldProductType;
 
-    // ✅ التعديل الأهم: نستدعي updateVariants إذا كانت هناك بيانات جديدة أو متغيرات محذوفة
-    if (!empty($options) || !empty($variants) || !empty($deletedVariantIds)) {
-        $this->updateVariants($product, $options, $variants, $deletedVariantIds);
-        
-        // تحديث حالة has_variants بناءً على المتغيرات المتبقية
-        $product->update(['has_variants' => count($variants) > 1 || !empty($options)]);
-    }
+        // هل نحول المنتج من بسيط إلى متغير؟
+        $convertingToVariable =
+            $oldProductType === 'simple'
+            && $newProductType === 'variable';
 
-    if (isset($data['attributes'])) {
-        $product->attributeValues()->delete();
-        $this->saveProductAttributes($product, $data['attributes']);
-    }
+        $product->update([
+            'name'              => $data['name'] ?? $product->name,
+            'short_description' => $data['short_description'] ?? $product->short_description,
+            'description'       => $data['description'] ?? $product->description,
+            'sku'               => $data['sku'] ?? $product->sku,
+            'price'             => $data['price'] ?? $product->price,
+            'compare_at_price'  => $data['compare_at_price'] ?? $product->compare_at_price,
+            'cost_price'        => $data['cost_price'] ?? $product->cost_price,
+            'product_type'      => $newProductType,
+            'weight'            => $data['weight'] ?? $product->weight,
+            'length'            => $data['length'] ?? $product->length,
+            'width'             => $data['width'] ?? $product->width,
+            'height'            => $data['height'] ?? $product->height,
+            'category_id'       => $data['category_id'] ?? $product->category_id,
+            'brand_id'          => $data['brand_id'] ?? $product->brand_id,
+            'status'            => $data['status'] ?? $product->status,
+            'is_featured'       => $data['is_featured'] ?? $product->is_featured,
+            'meta_title'        => $data['meta_title'] ?? $product->meta_title,
+            'meta_description'  => $data['meta_description'] ?? $product->meta_description,
+        ]);
 
-    ProductAuditLog::log($product, 'updated', $oldValues, $product->fresh()->toArray());
+        if (!empty($data['images'])) {
+            $this->uploadImages($product, $data['images']);
+        }
 
-    return $product->fresh([
-        'variants',
-        'images',
-        'options.values',
-        'attributeValues.attribute',
-        'attributeValues.attributeValue',
-    ]);
+        $options = $data['options'] ?? [];
+        $variants = $data['variants'] ?? [];
+        $deletedVariantIds = $data['deleted_variant_ids'] ?? [];
+
+        /*
+         * عند التحويل من بسيط إلى متغير:
+         * نستخدم المتغير الافتراضي الموجود مسبقاً.
+         */
+        if ($convertingToVariable) {
+
+            $defaultVariant = $product->variants()
+                ->lockForUpdate()
+                ->orderBy('id')
+                ->first();
+
+            if ($defaultVariant) {
+
+                if (empty($variants)) {
+                    $variants = [[
+                        'id' => $defaultVariant->id,
+                        'label' => 'افتراضي',
+                        'option_values_text' => [],
+                    ]];
+                } elseif (empty($variants[0]['id'])) {
+                    $variants[0]['id'] = $defaultVariant->id;
+                }
+            }
+        }
+
+        if (
+            !empty($options)
+            || !empty($variants)
+            || !empty($deletedVariantIds)
+        ) {
+            $this->updateVariants(
+                $product,
+                $options,
+                $variants,
+                $deletedVariantIds,
+                $convertingToVariable
+            );
+        }
+
+        // حساب الحالة النهائية بعد تنفيذ التحديث.
+        $remainingVariantsCount = $product->variants()->count();
+        $hasOptions = $product->options()->exists();
+
+        $product->update([
+            'has_variants' => $newProductType === 'variable'
+                && ($remainingVariantsCount > 1 || $hasOptions),
+        ]);
+
+        if (isset($data['attributes'])) {
+            $product->attributeValues()->delete();
+
+            $this->saveProductAttributes(
+                $product,
+                $data['attributes']
+            );
+        }
+
+        ProductAuditLog::log(
+            $product,
+            'updated',
+            $oldValues,
+            $product->fresh()->toArray()
+        );
+
+        return $product->fresh([
+            'variants',
+            'images',
+            'options.values',
+            'attributeValues.attribute',
+            'attributeValues.attributeValue',
+        ]);
+    });
 }
 
     // ==================== الدوال المساعدة ====================
@@ -244,14 +400,27 @@ public function update(Product $product, array $data): Product
         $quantity = isset($variantData['quantity']) ? (int)$variantData['quantity'] : 0;
         $isActive = $variantData['is_active'] ?? true;
 
-     $variant = ProductVariant::create([
+  $variant = ProductVariant::create([
     'product_id' => $product->id,
-    'label'      => $variantData['label'] ?? null, // ✅ حفظ التوليفة
-    'sku'        => $variantData['sku'] ?? 'SKU-' . Str::random(8),
-    'price'      => $variantData['price'] ?? $product->price,
-    'quantity'   => $quantity,
-    'image_url'  => $variantImageUrl,
-    'is_active'  => $isActive,
+
+    'label' => $variantData['label'] ?? null,
+
+    'sku' => $variantData['sku']
+        ?? 'SKU-' . Str::upper(Str::random(8)),
+
+    'price' => $variantData['price'] ?? $product->price,
+
+    'compare_at_price' => $variantData['compare_at_price']
+        ?? $product->compare_at_price,
+
+    'cost_price' => $variantData['cost_price']
+        ?? $product->cost_price,
+
+    'quantity' => $quantity,
+
+    'image_url' => $variantImageUrl,
+
+    'is_active' => $isActive,
 ]);
 
         // ✅ الربط الذكي: نعتمد على option_values_text التي ترسلها الواجهة
@@ -282,121 +451,280 @@ public function update(Product $product, array $data): Product
     }
 }
 
-private function updateVariants(Product $product, array $options, array $variantsData, array $deletedVariantIds = []): void
-{
-    $existingOptions = $product->options()->with('values')->get()->keyBy('name');
+private function updateVariants(
+    Product $product,
+    array $options,
+    array $variantsData,
+    array $deletedVariantIds = [],
+    bool $preserveDefaultVariant = false
+): void {
+
+    /*
+    |--------------------------------------------------------------------------
+    | 1. تحميل خيارات المنتج الموجودة
+    |--------------------------------------------------------------------------
+    */
+
+    $existingOptions = $product->options()
+        ->with('values')
+        ->get()
+        ->keyBy('name');
+
+    $orderedOptions = collect();
     $optionValueMap = [];
 
-    // ✅ 1. بناء الخريطة من الخيارات الموجودة مسبقاً في قاعدة البيانات
-    foreach ($existingOptions as $optionName => $option) {
-        foreach ($option->values as $value) {
-            $optionValueMap[$optionName][$value->value] = $value->id;
-        }
-    }
+    /*
+    |--------------------------------------------------------------------------
+    | 2. تحديث الخيارات والقيم
+    |--------------------------------------------------------------------------
+    */
 
-    // ✅ 2. تحديث الخيارات القادمة من الفورم (إن وجدت)
     foreach ($options as $optionIndex => $optionData) {
-        $optionName = $optionData['name'];
-        $option = $existingOptions->get($optionName) ?? new ProductOption(['product_id' => $product->id]);
-        
-        $option->fill([
-            'name'         => $optionName,
-            'display_type' => $optionData['display_type'] ?? 'dropdown',
-            'position'     => $optionIndex,
-        ])->save();
 
-        $existingValues = $option->values->keyBy('value');
-        foreach ($optionData['values'] as $valueIndex => $valueData) {
-            $valueText = $valueData['value'];
-            $value = $existingValues->get($valueText) ?? new ProductOptionValue(['option_id' => $option->id]);
+        $optionName = trim($optionData['name'] ?? '');
+
+        if ($optionName === '') {
+            continue;
+        }
+
+        $option = $existingOptions->get($optionName);
+
+        if (!$option) {
+            $option = ProductOption::create([
+                'product_id' => $product->id,
+                'name' => $optionName,
+                'display_type' => $optionData['display_type'] ?? 'dropdown',
+                'position' => $optionIndex,
+            ]);
+        } else {
+            $option->update([
+                'display_type' => $optionData['display_type'] ?? 'dropdown',
+                'position' => $optionIndex,
+            ]);
+        }
+
+        $existingValues = $option->values()
+            ->get()
+            ->keyBy('value');
+
+        foreach (($optionData['values'] ?? []) as $valueIndex => $valueData) {
+
+            $valueText = trim($valueData['value'] ?? '');
+
+            if ($valueText === '') {
+                continue;
+            }
+
+            $value = $existingValues->get($valueText);
+
+            if (!$value) {
+                $value = new ProductOptionValue([
+                    'option_id' => $option->id,
+                ]);
+            }
 
             $imageUrl = $value->image_url;
-            if (!empty($valueData['image']) && $valueData['image'] instanceof \Illuminate\Http\UploadedFile) {
+
+            if (
+                !empty($valueData['image'])
+                && $valueData['image'] instanceof \Illuminate\Http\UploadedFile
+            ) {
                 $file = $valueData['image'];
-                $filename = time() . '_opt_' . $file->getClientOriginalName();
-                $file->move(public_path('products_images/options'), $filename);
+
+                $filename = Str::uuid() . '.' . $file->getClientOriginalExtension();
+
+                $file->move(
+                    public_path('products_images/options'),
+                    $filename
+                );
+
                 $imageUrl = asset('products_images/options/' . $filename);
             }
 
             $value->fill([
-                'value'      => $valueText,
-                'color_hex'  => $valueData['color_hex'] ?? $value->color_hex,
-                'image_url'  => $imageUrl,
-                'position'   => $valueIndex,
+                'value' => $valueText,
+                'color_hex' => $valueData['color_hex'] ?? $value->color_hex,
+                'image_url' => $imageUrl,
+                'position' => $valueIndex,
             ])->save();
 
-            $optionValueMap[$optionName][$valueText] = $value->id;
+            // الربط باستخدام معرف القيمة الفعلية.
+            $optionValueMap[$option->id][$valueText] = $value->id;
         }
+
+        $orderedOptions->push($option);
     }
 
-    $existingVariants = $product->variants()->with('optionValues')->get()->keyBy('id');
+    /*
+    |--------------------------------------------------------------------------
+    | 3. تحميل المتغيرات الموجودة
+    |--------------------------------------------------------------------------
+    */
 
-    foreach ($variantsData as $variantData) {
+    $existingVariants = $product->variants()
+        ->with('optionValues')
+        ->lockForUpdate()
+        ->get()
+        ->keyBy('id');
+
+    /*
+    |--------------------------------------------------------------------------
+    | 4. تحديث أو إنشاء المتغيرات
+    |--------------------------------------------------------------------------
+    */
+
+    foreach ($variantsData as $index => $variantData) {
+
         $variant = null;
-        $label = $variantData['label'] ?? '';
 
         if (!empty($variantData['id'])) {
             $variant = $existingVariants->get($variantData['id']);
         }
 
+        /*
+         * عند التحويل إلى متغير:
+         * إذا لم يصل ID لأول متغير، نستخدم المتغير الافتراضي.
+         */
+        if (!$variant && $preserveDefaultVariant && $index === 0) {
+
+            $variant = $existingVariants->sortBy('id')->first();
+        }
+
+        $isExistingVariant = $variant !== null;
+
         if (!$variant) {
-            $variant = new ProductVariant(['product_id' => $product->id]);
+            $variant = new ProductVariant([
+                'product_id' => $product->id,
+            ]);
         }
 
-        $newQuantity = isset($variantData['quantity']) ? (int)$variantData['quantity'] : $variant->quantity;
-        if ($variant->exists && $variant->hasInventoryMovements()) {
-            $newQuantity = $variant->quantity;
-        }
+        $hasMovements = $isExistingVariant
+            && $variant->hasInventoryMovements();
 
-        if (!empty($variantData['image']) && $variantData['image'] instanceof \Illuminate\Http\UploadedFile) {
+        $isDefaultDuringConversion =
+            $preserveDefaultVariant
+            && $index === 0
+            && $isExistingVariant;
+
+        /*
+         * الصورة.
+         */
+        if (
+            !empty($variantData['image'])
+            && $variantData['image'] instanceof \Illuminate\Http\UploadedFile
+        ) {
             $file = $variantData['image'];
-            $filename = time() . '_var_' . $file->getClientOriginalName();
-            $file->move(public_path('products_images/variants'), $filename);
+
+            $filename = Str::uuid() . '.' . $file->getClientOriginalExtension();
+
+            $file->move(
+                public_path('products_images/variants'),
+                $filename
+            );
+
             $variant->image_url = asset('products_images/variants/' . $filename);
         }
 
-        $variant->fill([
-            'label'     => $variantData['label'] ?? $variant->label,
-            'sku'       => $variantData['sku'] ?? $variant->sku,
-            'price'     => $variantData['price'] ?? $variant->price,
-            'quantity'  => $newQuantity,
-            'is_active' => $variantData['is_active'] ?? true,
-        ])->save();
+        /*
+         * بيانات المتغير الافتراضي عند التحويل:
+         * نحافظ على SKU والسعر والتكلفة والكمية.
+         */
+        if ($isDefaultDuringConversion) {
 
-        // ✅ الربط الذكي
+            $variant->label = $variantData['label'] ?? $variant->label;
+
+        } else {
+
+            $newQuantity = $variantData['quantity'] ?? $variant->quantity ?? 0;
+
+            if ($hasMovements) {
+                $newQuantity = $variant->quantity;
+            }
+
+            $variant->fill([
+                'label' => $variantData['label'] ?? $variant->label,
+
+                'sku' => $variantData['sku'] ?? $variant->sku
+                    ?? 'SKU-' . Str::upper(Str::random(8)),
+
+                'price' => $variantData['price'] ?? $variant->price
+                    ?? $product->price,
+
+                'compare_at_price' => $variantData['compare_at_price']
+                    ?? $variant->compare_at_price,
+
+                'cost_price' => $variantData['cost_price']
+                    ?? $variant->cost_price,
+
+                'quantity' => $newQuantity,
+
+                'is_active' => $variantData['is_active']
+                    ?? $variant->is_active
+                    ?? true,
+            ]);
+        }
+
+        $variant->save();
+
+        /*
+        |--------------------------------------------------------------------------
+        | 5. ربط قيم الخيارات بمعرفاتها الصحيحة
+        |--------------------------------------------------------------------------
+        |
+        | option_values_text ترسل القيم بالترتيب نفسه للخيارات.
+        | لذلك نربط كل قيمة بالخيار المقابل لها بالترتيب،
+        | بدلاً من البحث عن النص في جميع الخيارات.
+        */
+
         $finalValueIds = [];
-        
-        if (!empty($variantData['option_values_text'])) {
-            foreach ($variantData['option_values_text'] as $text) {
-                foreach ($optionValueMap as $optName => $valuesMap) {
-                    if (isset($valuesMap[$text])) {
-                        $finalValueIds[] = $valuesMap[$text];
-                    }
-                }
+
+        $texts = $variantData['option_values_text'] ?? [];
+
+        foreach ($orderedOptions as $optionIndex => $option) {
+
+            $text = $texts[$optionIndex] ?? null;
+
+            if ($text === null || trim((string) $text) === '') {
+                continue;
             }
-        } elseif (!empty($label)) {
-            $parts = explode(' / ', $label);
-            foreach ($optionValueMap as $optName => $valuesMap) {
-                foreach ($parts as $part) {
-                    if (isset($valuesMap[$part])) {
-                        $finalValueIds[] = $valuesMap[$part];
-                    }
-                }
+
+            $valueId = $optionValueMap[$option->id][$text] ?? null;
+
+            if ($valueId) {
+                $finalValueIds[] = $valueId;
             }
         }
 
-        if (!empty($finalValueIds)) {
-            $variant->optionValues()->sync(array_unique($finalValueIds));
-        }
+        // مزامنة العلاقات حتى عند إفراغ القيم.
+        $variant->optionValues()->sync(
+            array_values(array_unique($finalValueIds))
+        );
     }
 
-    // 3. حذف المتغيرات المحددة
+    /*
+    |--------------------------------------------------------------------------
+    | 6. حذف المتغيرات المحددة
+    |--------------------------------------------------------------------------
+    */
+
     if (!empty($deletedVariantIds)) {
+
         foreach ($deletedVariantIds as $variantId) {
-            $variantToDelete = ProductVariant::find($variantId);
-            if ($variantToDelete && $variantToDelete->product_id === $product->id && !$variantToDelete->hasInventoryMovements()) {
-                $variantToDelete->delete();
+
+            $variantToDelete = $product->variants()
+                ->whereKey($variantId)
+                ->first();
+
+            if (!$variantToDelete) {
+                continue;
             }
+
+            // لا نحذف متغيراً لديه حركات مخزون.
+            if ($variantToDelete->hasInventoryMovements()) {
+                continue;
+            }
+
+            $variantToDelete->delete();
         }
     }
 }
@@ -518,4 +846,206 @@ private function updateVariants(Product $product, array $options, array $variant
 
         return $price;
     }
+    // ═══════════════════════════════════════════════════════════════
+// 💰 إدارة الأسعار والتكلفة
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * ✅ المتوسط المرجح المتحرك — يُستدعى بعد addStock
+ */
+public function applyWeightedAverageCost(
+    ProductVariant $variant,
+    int $oldQty,
+    int $incomingQty,
+    float $incomingCost,
+    string $reason = 'توريد مخزون — متوسط مرجح'
+): array {
+    $oldCost = (float) ($variant->cost_price ?? 0);
+
+    $newCost = ($oldQty <= 0 || $oldCost <= 0)
+        ? round($incomingCost, 2)
+        : round((($oldQty * $oldCost) + ($incomingQty * $incomingCost)) / ($oldQty + $incomingQty), 2);
+
+    if (abs($newCost - $oldCost) < 0.01 && $oldCost > 0) {
+        return ['old' => $oldCost, 'new' => $oldCost, 'changed' => false];
+    }
+
+    $variant->update(['cost_price' => $newCost]);
+    $product = $variant->product;
+
+    // مزامنة تكلفة المنتج عند عدم وجود متغيرات متعددة
+    if ($product) {
+        $shouldSync = ! $product->has_variants || $product->variants()->count() === 1;
+        if ($shouldSync) {
+            $oldProductCost = (float) ($product->cost_price ?? 0);
+            $product->update(['cost_price' => $newCost]);
+            $this->logPriceHistory($product, null, 'cost_price', $oldProductCost, $newCost, $reason, 'stock_in');
+        }
+    }
+
+    $this->logPriceHistory($product, $variant, 'cost_price', $oldCost, $newCost, $reason, 'stock_in');
+
+    return ['old' => $oldCost, 'new' => $newCost, 'changed' => true];
+}
+
+/**
+ * ✅ تحديث حقل سعر واحد (فردي/جماعي)
+ */
+public function updatePriceField(
+    Product $product,
+    ?ProductVariant $variant,
+    string $field,
+    float $oldValue,
+    float $newValue,
+    ?string $reason = null,
+    string $source = 'manual'
+): bool {
+    if (abs($newValue - $oldValue) < 0.01) return false;
+
+    if ($variant) $variant->update([$field => $newValue]);
+    else          $product->update([$field => $newValue]);
+
+    $this->logPriceHistory($product, $variant, $field, $oldValue, $newValue, $reason, $source);
+    ProductAuditLog::log($product, 'price_updated', [$field => $oldValue], [$field => $newValue]);
+
+    return true;
+}
+
+/**
+ * ✅ تسجيل تاريخ الأسعار
+ */
+public function logPriceHistory(
+    ?Product $product,
+    ?ProductVariant $variant,
+    string $priceType,
+    float $oldPrice,
+    float $newPrice,
+    ?string $reason = null,
+    string $source = 'manual'
+): void {
+    if (! $product) return;
+    if (! \Schema::hasTable('product_price_histories')) return;
+
+    try {
+        DB::table('product_price_histories')->insert([
+            'product_id' => $product->id,
+            'variant_id' => $variant?->id,
+            'price_type' => $priceType,
+            'old_price'  => $oldPrice,
+            'new_price'  => $newPrice,
+            'changed_by' => auth()->id(),
+            'reason'     => $reason ?? 'تحديث سعر',
+            'source'     => $source,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    } catch (\Throwable $e) {
+        \Log::warning('فشل تسجيل سجل السعر: ' . $e->getMessage());
+    }
+}
+
+/**
+ * ✅ التحديث الجماعي — منطق كامل في Service
+ */
+public function bulkUpdatePrices(Branch $branch, array $payload): array
+{
+    $changes = [];
+
+    DB::transaction(function () use ($branch, $payload, &$changes) {
+        $products = Product::where('branch_id', $branch->id)
+            ->whereIn('id', $payload['product_ids'])
+            ->with('variants')
+            ->get();
+
+        foreach ($products as $product) {
+            $useVariants = $payload['target'] === 'variant'
+                || ($payload['target'] === 'auto' && $product->variants->isNotEmpty());
+
+            if ($useVariants && $product->variants->isNotEmpty()) {
+                foreach ($product->variants as $variant) {
+                    $old = (float) ($variant->{$payload['field']} ?? 0);
+                    $new = $this->calculateNewPrice($old, $payload['action'], (float) $payload['value']);
+
+                    if ($this->updatePriceField(
+                        $product, $variant, $payload['field'], $old, $new,
+                        $payload['reason'] ?? 'تحديث جماعي', 'bulk'
+                    )) {
+                        $changes[] = [
+                            'product_id' => $product->id,
+                            'variant_id' => $variant->id,
+                            'field'      => $payload['field'],
+                            'new'        => $new,
+                        ];
+                    }
+                }
+            } else {
+                $old = (float) ($product->{$payload['field']} ?? 0);
+                $new = $this->calculateNewPrice($old, $payload['action'], (float) $payload['value']);
+
+                if ($this->updatePriceField(
+                    $product, null, $payload['field'], $old, $new,
+                    $payload['reason'] ?? 'تحديث جماعي', 'bulk'
+                )) {
+                    $changes[] = [
+                        'product_id' => $product->id,
+                        'variant_id' => null,
+                        'field'      => $payload['field'],
+                        'new'        => $new,
+                    ];
+                }
+            }
+        }
+    });
+
+    return $changes;
+}
+
+/**
+ * ✅ حاسبة القيمة الجديدة
+ */
+public function calculateNewPrice(float $old, string $action, float $value): float
+{
+    $new = match ($action) {
+        'set'          => $value,
+        'increase_pct' => $old * (1 + $value / 100),
+        'decrease_pct' => $old * (1 - $value / 100),
+        'increase_amt' => $old + $value,
+        'decrease_amt' => max(0, $old - $value),
+    };
+    return round(max(0, $new), 2);
+}
+
+/**
+ * ✅ بناء استعلام صفحة الأسعار
+ */
+/**
+ * ✅ بناء استعلام صفحة الأسعار
+ */
+public function pricingQuery(Branch $branch, array $filters)
+{
+    $q = Product::where('branch_id', $branch->id)
+        ->with([
+            // ✅ أُعيد wholesale_price — أصبح موجودًا في variants
+            'variants:id,product_id,sku,label,price,cost_price,compare_at_price,wholesale_price,quantity,is_active',
+            'category:id,name',
+        ])
+        ->select([
+            'id', 'name', 'sku', 'category_id', 'status', 'has_variants',
+            'price', 'cost_price', 'compare_at_price', 'wholesale_price',
+        ]);
+
+    if (!empty($filters['search'])) {
+        $s = trim($filters['search']);
+        $q->where(function ($sub) use ($s) {
+            $sub->where('name', 'like', "%{$s}%")
+                ->orWhere('sku', 'like', "%{$s}%")
+                ->orWhereHas('variants', fn($v) => $v->where('sku', 'like', "%{$s}%"));
+        });
+    }
+
+    if (!empty($filters['category_id'])) $q->where('category_id', $filters['category_id']);
+    if (!empty($filters['status']))      $q->where('status', $filters['status']);
+
+    return $q->orderBy('name');
+}
 }

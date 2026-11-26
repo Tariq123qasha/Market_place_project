@@ -56,15 +56,15 @@ Route::post('/customers/{customer}/suspend', [CustomerManagementController::clas
 Route::post('/customers/{customer}/reactivate', [CustomerManagementController::class, 'reactivate'])->name('customers.reactivate');
 
 // ==================== Categories Management ====================
-Route::resource('categories', CategoryController::class)->except(['show']);
+Route::resource('categories', CategoryController::class);
 Route::get('/categories/{category}/attributes', [CategoryController::class, 'attributes'])->name('categories.attributes');
 Route::put('/categories/{category}/attributes', [CategoryController::class, 'updateAttributes'])->name('categories.attributes.update');
 
 // ==================== Attributes Management ====================
-Route::resource('attributes', AttributeController::class)->except(['show']);
+Route::resource('attributes', AttributeController::class);
 
 // ==================== Brands Management ====================
-Route::resource('brands', BrandController::class)->except(['show']);
+Route::resource('brands', BrandController::class);
 
 // ==================== Orders Management ====================
 Route::get('/orders', [OrderManagementController::class, 'index'])->name('orders.index');
@@ -92,7 +92,7 @@ Route::prefix('shipping')->name('shipping.')->group(function () {
 });
 
 // ==================== Promotions ====================
-Route::resource('promotions', PromotionController::class)->except(['show']);
+Route::resource('promotions', PromotionController::class);
 Route::post('/promotions/{promotion}/toggle', [PromotionController::class, 'toggle'])->name('promotions.toggle');
 Route::post('/promotions/{promotion}/bulk-generate', [PromotionController::class, 'generateBulk'])->name('promotions.bulk-generate');
 
@@ -216,6 +216,7 @@ Route::prefix('returns')->name('returns.')->group(function () {
     // 2️⃣ المسارات الديناميكية بعدها (Dynamic Routes)
     // ═══════════════════════════════════════════════════════════════
     Route::get('/', [ReturnController::class, 'index'])->name('index');
+    Route::get('/reports', [ReturnController::class, 'reports'])->name('reports');
     
     // 💡 أضفنا whereNumber لمنع أي تعارض مستقبلي مع الكلمات النصية
     Route::get('/{returnRequest}', [ReturnController::class, 'show'])
@@ -254,16 +255,42 @@ use App\Http\Controllers\Admin\CommissionStructureController;
 use App\Http\Controllers\Admin\SubscriptionPlanController;
 use App\Http\Controllers\Admin\CommissionReportController;
 
+// ==================== Commissions ====================
+
 Route::prefix('commissions')->name('commissions.')->group(function () {
-    Route::get('/structures', [CommissionStructureController::class, 'index'])->name('structures.index');
-    Route::get('/structures/create', [CommissionStructureController::class, 'create'])->name('structures.create');
-    Route::post('/structures', [CommissionStructureController::class, 'store'])->name('structures.store');
-    Route::get('/structures/{structure}/edit', [CommissionStructureController::class, 'edit'])->name('structures.edit');
-    Route::put('/structures/{structure}', [CommissionStructureController::class, 'update'])->name('structures.update');
-    Route::delete('/structures/{structure}', [CommissionStructureController::class, 'destroy'])->name('structures.destroy');
-    Route::get('/reports', [CommissionReportController::class, 'index'])->name('reports');
-    Route::get('/reports/export', [CommissionReportController::class, 'export'])->name('reports.export');
+
+    // Commission Structures
+    Route::get('/structures', [CommissionStructureController::class, 'index'])
+        ->name('structures.index');
+
+    Route::get('/structures/create', [CommissionStructureController::class, 'create'])
+        ->name('structures.create');
+
+    Route::post('/structures', [CommissionStructureController::class, 'store'])
+        ->name('structures.store');
+
+    Route::get('/structures/{structure}/edit', [CommissionStructureController::class, 'edit'])
+        ->name('structures.edit');
+
+    Route::put('/structures/{structure}', [CommissionStructureController::class, 'update'])
+        ->name('structures.update');
+
+    Route::delete('/structures/{structure}', [CommissionStructureController::class, 'destroy'])
+        ->name('structures.destroy');
+
+
+    // Commission Reports
+    Route::get('/reports', [CommissionReportController::class, 'index'])
+        ->name('reports.index');
+
+    Route::get('/reports/export', [CommissionReportController::class, 'export'])
+        ->name('reports.export');
+
 });
+
+
+// ==================== Subscriptions ====================
+
 
 Route::prefix('subscriptions')->name('subscriptions.')->group(function () {
     Route::get('/plans', [SubscriptionPlanController::class, 'index'])->name('plans.index');
@@ -517,4 +544,5 @@ Route::prefix('options-library')->name('options.')->group(function () {
     Route::get('/', [\App\Http\Controllers\Admin\OptionLibraryController::class, 'index'])->name('index');
     Route::post('/save', [\App\Http\Controllers\Admin\OptionLibraryController::class, 'save'])->name('save');
     Route::delete('/{id}', [\App\Http\Controllers\Admin\OptionLibraryController::class, 'destroy'])->name('destroy');
+    Route::get('/options/{option}', [OptionLibraryController::class, 'show'])->name('show');
 });

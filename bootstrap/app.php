@@ -18,24 +18,26 @@ return Application::configure(basePath: dirname(__DIR__))
                 ->prefix('admin')
                 ->name('admin.')
                 ->group(base_path('routes/admin.php'));
-Route::middleware(['web', 'auth', 'verified', 'role:branch'])
-    ->prefix('branch')
-    ->name('branch.')
-    ->group(base_path('routes/branch.php'));
+
+            Route::middleware(['web', 'auth', 'verified', 'role:branch'])
+                ->prefix('branch')
+                ->name('branch.')
+                ->group(base_path('routes/branch.php'));
 
             // ==================== Support Routes ====================
             Route::middleware(['web', 'auth', 'verified', 'role:support'])
                 ->prefix('support')
                 ->name('support.')
                 ->group(base_path('routes/support.php'));
-                Route::middleware([
-    'web', 'auth', 'verified',
-    'role:delivery_agent',
-    'agent.active',
-])
-->prefix('agent')
-->name('agent.')
-->group(base_path('routes/agent.php'));
+
+            Route::middleware([
+                'web', 'auth', 'verified',
+                'role:delivery_agent',
+                'agent.active',
+            ])
+            ->prefix('agent')
+            ->name('agent.')
+            ->group(base_path('routes/agent.php'));
         },
     )
     ->withMiddleware(function (Middleware $middleware): void {
@@ -60,17 +62,15 @@ Route::middleware(['web', 'auth', 'verified', 'role:branch'])
             // 🔐 Middleware الترخيص
             'license' => \App\Http\Middleware\VerifyLicense::class,
            
-    // ... الموجود
- 'cart.access' => \App\Http\Middleware\EnsureCartAccess::class,
-    'agent.active' => \App\Http\Middleware\Delivery\EnsureAgentIsActive::class,
-    'agent.shift'  => \App\Http\Middleware\Delivery\EnsureAgentHasActiveShift::class,
-    'agent.kyc'    => \App\Http\Middleware\Delivery\EnsureAgentKycVerified::class,
+            'cart.access' => \App\Http\Middleware\EnsureCartAccess::class,
+            'agent.active' => \App\Http\Middleware\Delivery\EnsureAgentIsActive::class,
+            'agent.shift'  => \App\Http\Middleware\Delivery\EnsureAgentHasActiveShift::class,
+            'agent.kyc'    => \App\Http\Middleware\Delivery\EnsureAgentKycVerified::class,
         ]);
 
         // ==================== 🔐 License Middleware (GLOBAL) ====================
-        // ✅ يعمل على كل الطلبات — قبل أي Middleware آخر
-        // يمنع الوصول لأي صفحة (بما فيها /login و /admin) عند فشل الترخيص
-        $middleware->prepend(\App\Http\Middleware\VerifyLicense::class);
+        // ⛔ تم تعليق الترخيص مؤقتاً بناءً على طلبك
+        // $middleware->prepend(\App\Http\Middleware\VerifyLicense::class);
 
         // ==================== Settings Middleware (Web Group) ====================
         // ✅ باقي Middleware الإعدادات تعمل بعده
@@ -84,11 +84,8 @@ Route::middleware(['web', 'auth', 'verified', 'role:branch'])
         $middleware->throttleApi('60,1');
 
         // ==================== Trust Proxies ====================
-        $middleware->trustProxies(at: [
-            '192.168.0.0/16',
-            '10.0.0.0/8',
-            '172.16.0.0/12',
-        ]);
+        // ✅ تم التعديل إلى '*' ليعمل بشكل صحيح مع Cloudflare Tunnel
+        $middleware->trustProxies(at: '*');
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

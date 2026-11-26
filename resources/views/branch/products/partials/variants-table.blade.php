@@ -36,7 +36,8 @@
             ];
         })->toArray();
     }
-
+$isSimpleProduct = isset($product)
+    && $product->product_type === 'simple';
     // مكتبة الخيارات العامة (من الأدمن)
     $libraryOptionsJson = isset($libraryOptions) ? $libraryOptions->toJson() : '[]';
     $productNameJson = json_encode(isset($product) ? $product->name : 'منتج جديد');
@@ -54,7 +55,13 @@
     }
 @endphp
 
-<div x-data="variantsManager({{ json_encode($oldVariants) }}, {{ $libraryOptionsJson }}, {{ $productNameJson }}, {{ json_encode($oldOptions) }})" 
+<div x-data="variantsManager(
+    {{ json_encode($oldVariants) }},
+    {{ $libraryOptionsJson }},
+    {{ $productNameJson }},
+    {{ json_encode($oldOptions) }},
+    {{ $isSimpleProduct ? 'true' : 'false' }}
+)"
      id="variants-generator-root" 
      x-init="init()" 
      class="bg-white rounded-2xl md:rounded-3xl border border-slate-200/70 shadow-sm p-4 sm:p-5 md:p-6 relative">
@@ -350,9 +357,18 @@
 
 @push('scripts')
 <script>
-    function variantsManager(initialVariants, libraryOptions, productName = 'منتج', initialOptions = []) {
+   function variantsManager(
+    initialVariants,
+    libraryOptions,
+    productName = 'منتج',
+    initialOptions = [],
+    isSimpleProduct = false
+)  {
         return {
             variants: initialVariants || [],
+            isSimpleProduct: isSimpleProduct,
+defaultVariantId: null,
+defaultVariantAssigned: false,
             libraryOptions: libraryOptions || [],
             productName: productName,
             initialOptions: initialOptions || [],
@@ -362,15 +378,39 @@
             deletedVariantIds: [],
             lockedOptions: [],
 
-            init() {
-                if (!Array.isArray(this.libraryOptions)) {
-                    try { this.libraryOptions = JSON.parse(this.libraryOptions); } catch(e) { this.libraryOptions = []; }
-                }
-                if (this.variants.length > 0) {
-                    this.lockedOptions = this.deriveStructureFromVariant(this.variants[0]);
-                }
-                this.buildOptionsPayload();
-            },
+          init() {
+    if (!Array.isArray(this.libraryOptions)) {
+        try {
+            this.libraryOptions = JSON.parse(this.libraryOptions);
+        } catch (e) {
+            this.libraryOptions = [];
+        }
+    }
+
+    // الاحتفاظ بمعرف المتغير الافتراضي الموجود.
+    if (this.isSimpleProduct && this.variants.length > 0) {
+        const defaultVariant = this.variants.find(v => v.id);
+
+        if (defaultVariant) {
+            this.defaultVariantId = defaultVariant.id;
+
+            this.defaultVariantAssigned =
+                Array.isArray(defaultVariant.option_values_text) &&
+                defaultVariant.option_values_text.length > 0;
+        }
+    }
+
+    if (this.variants.length > 0) {
+        this.lockedOptions = this.deriveStructureFromVariant(
+            this.variants.find(v =>
+                v.option_values_text &&
+                v.option_values_text.length > 0
+            ) || this.variants[0]
+        );
+    }
+
+    this.buildOptionsPayload();
+},
 
             // ✅ دالة لجلب اسم المنتج ديناميكياً من حقل الإدخال في الصفحة
             getCurrentProductName() {
@@ -464,33 +504,53 @@
                 v.label = `${currentName} - ${labelParts.join(' - ')}`;
             },
 
-            openVariantModal() {
-                if (!this.libraryOptions || this.libraryOptions.length === 0) {
-                    return alert('لم يتم إضافة أي خيارات للمتجر من قبل الإدارة. يرجى مراجعة الأدمن.');
-                }
-                
-                if (this.lockedOptions.length > 0) {
-                    this.currentVariant = { 
-                        id: null, 
-                        sku: 'SKU-' + Math.random().toString(36).substr(2,6).toUpperCase(), 
-                        price: {{ isset($product) ? floatval($product->price) : 0 }}, 
-                        quantity: 0, 
-                        is_active: 1, 
-                        attributes: this.lockedOptions.map(opt => ({ option_id: opt.id, value: '' }))
-                    };
-                } else {
-                    this.currentVariant = { 
-                        id: null, 
-                        sku: 'SKU-' + Math.random().toString(36).substr(2,6).toUpperCase(), 
-                        price: {{ isset($product) ? floatval($product->price) : 0 }}, 
-                        quantity: 0, 
-                        is_active: 1, 
-                        attributes: [{ option_id: '', value: '' }]
-                    };
-                }
-                
-                this.isModalOpen = true;
-            },
+           openVariantModal() {
+
+    if (!this.libraryOptions || this.libraryOptions.length === 0) {
+        return alert('لم يتم إضافة أي خيارات للمتجر من قبل الإدارة. يرجى مراجعة الأدمن.');
+    }
+
+    // هل نعيّن التوليفة الأولى للمتغير الافتراضي؟
+    const assigningDefault =
+        this.isSimpleProduct &&
+        this.defaultVariantId &&
+        !this.defaultVariantAssigned;
+
+    const defaultVariant = assigningDefault
+        ? this.variants.find(v => v.id == this.defaultVariantId)
+        : null;
+
+    const currentPrice = {{ isset($product) ? floatval($product->price) : 0 }};
+
+    this.currentVariant = {
+        id: defaultVariant ? defaultVariant.id : null,
+
+        sku: defaultVariant
+            ? defaultVariant.sku
+            : 'SKU-' + Math.random().toString(36).substr(2, 6).toUpperCase(),
+
+        price: defaultVariant
+            ? defaultVariant.price
+            : currentPrice,
+
+        quantity: defaultVariant
+            ? defaultVariant.quantity
+            : 0,
+
+        is_active: defaultVariant
+            ? (defaultVariant.is_active ? 1 : 0)
+            : 1,
+
+        attributes: this.lockedOptions.length > 0
+            ? this.lockedOptions.map(opt => ({
+                option_id: opt.id,
+                value: ''
+            }))
+            : [{ option_id: '', value: '' }]
+    };
+
+    this.isModalOpen = true;
+},
 
             previewVariantImage(event, index) {
                 const file = event.target.files[0]; if (!file) return;
@@ -499,84 +559,192 @@
                 reader.readAsDataURL(file);
             },
 
-            saveVariant() {
-                const validAttrs = this.currentVariant.attributes.filter(a => a.option_id && a.value);
-                
-                if (validAttrs.length === 0) {
-                    return alert('يرجى اختيار قيمة واحدة على الأقل.');
-                }
+        saveVariant() {
 
-                const optionIds = validAttrs.map(a => a.option_id);
-                if (new Set(optionIds).size !== optionIds.length) {
-                    return alert('لا يمكنك اختيار نفس الخيار (مثلاً اللون) مرتين في نفس المتغير.');
-                }
+    const validAttrs = this.currentVariant.attributes.filter(
+        a => a.option_id && a.value
+    );
 
-                if (this.lockedOptions.length > 0) {
-                    const lockedIds = this.lockedOptions.map(o => String(o.id)).sort();
-                    const currentIds = optionIds.map(String).sort();
-                    if (JSON.stringify(lockedIds) !== JSON.stringify(currentIds)) {
-                        return alert('يجب اختيار نفس الخيارات الموجودة في المتغيرات السابقة.');
-                    }
-                }
+    if (validAttrs.length === 0) {
+        return alert('يرجى اختيار قيمة واحدة على الأقل.');
+    }
 
-                let orderedValues = [];
-                let labelParts = [];
-                
-                if (this.lockedOptions.length > 0) {
-                    for (const lockedOpt of this.lockedOptions) {
-                        const attr = validAttrs.find(a => a.option_id == lockedOpt.id);
-                        if (attr) {
-                            orderedValues.push(attr.value);
-                            labelParts.push(`${lockedOpt.name} - ${attr.value}`);
-                        }
-                    }
-                } else {
-                    validAttrs.forEach(attr => {
-                        const opt = this.getOptionById(attr.option_id);
-                        if (opt) {
-                            orderedValues.push(attr.value);
-                            labelParts.push(`${opt.name} - ${attr.value}`);
-                        }
-                    });
-                }
+    const optionIds = validAttrs.map(a => a.option_id);
 
-                // منع تكرار نفس القيم
-                const newKey = orderedValues.join('|');
-                const existingKeys = this.variants.map(v => (v.option_values_text || []).join('|'));
-                if (existingKeys.includes(newKey)) {
-                    const duplicateVariant = this.variants.find(v => (v.option_values_text || []).join('|') === newKey);
-                    return alert(`هذا المتغير موجود بالفعل بنفس القيم!\n"${duplicateVariant.label}"\nيرجى تغيير قيمة واحدة على الأقل.`);
-                }
-                
-                // ✅ استخدام اسم المنتج الحالي من الحقل
-                const currentName = this.getCurrentProductName();
-                const label = `${currentName} - ${labelParts.join(' - ')}`;
-                
-                if (this.lockedOptions.length === 0) {
-                    this.lockedOptions = validAttrs.map(a => {
-                        const opt = this.getOptionById(a.option_id);
-                        return { id: opt.id, name: opt.name };
-                    });
-                }
-                
-                this.variants.push({ 
-                    id: null, 
-                    _key: 'v_' + Date.now(), 
-                    label: label, 
-                    auto_label: label,
-                    sku: this.currentVariant.sku, 
-                    price: this.currentVariant.price, 
-                    quantity: 0, 
-                    is_active: this.currentVariant.is_active, 
-                    image_preview: null, 
-                    option_values_text: orderedValues, 
-                    has_movements: false,
-                    _editing: false
-                });
-                
-                this.buildOptionsPayload();
-                this.isModalOpen = false;
-            },
+    if (new Set(optionIds).size !== optionIds.length) {
+        return alert('لا يمكنك اختيار نفس الخيار مرتين في نفس المتغير.');
+    }
+
+    if (this.lockedOptions.length > 0) {
+
+        const lockedIds = this.lockedOptions
+            .map(o => String(o.id))
+            .sort();
+
+        const currentIds = optionIds
+            .map(String)
+            .sort();
+
+        if (JSON.stringify(lockedIds) !== JSON.stringify(currentIds)) {
+            return alert('يجب اختيار نفس الخيارات الموجودة في المتغيرات السابقة.');
+        }
+    }
+
+    let orderedValues = [];
+    let labelParts = [];
+
+    if (this.lockedOptions.length > 0) {
+
+        for (const lockedOpt of this.lockedOptions) {
+
+            const attr = validAttrs.find(
+                a => a.option_id == lockedOpt.id
+            );
+
+            if (!attr) {
+                return alert(`يرجى تحديد قيمة الخيار: ${lockedOpt.name}`);
+            }
+
+            orderedValues.push(attr.value);
+            labelParts.push(`${lockedOpt.name} - ${attr.value}`);
+        }
+
+    } else {
+
+        validAttrs.forEach(attr => {
+
+            const opt = this.getOptionById(attr.option_id);
+
+            if (opt) {
+                orderedValues.push(attr.value);
+                labelParts.push(`${opt.name} - ${attr.value}`);
+            }
+        });
+    }
+
+    // منع تكرار التوليفة مع استثناء المتغير الجاري تعيينه.
+    const newKey = orderedValues.join('|');
+
+    const duplicateVariant = this.variants.find(v => {
+
+        if (
+            this.currentVariant.id &&
+            v.id == this.currentVariant.id
+        ) {
+            return false;
+        }
+
+        return (v.option_values_text || []).join('|') === newKey;
+    });
+
+    if (duplicateVariant) {
+        return alert(
+            `هذا المتغير موجود بالفعل بنفس القيم!\n"${duplicateVariant.label}"`
+        );
+    }
+
+    const currentName = this.getCurrentProductName();
+
+    const label = `${currentName} - ${labelParts.join(' - ')}`;
+
+    // تحديد بنية الخيارات لأول مرة.
+    if (this.lockedOptions.length === 0) {
+
+        this.lockedOptions = validAttrs.map(a => {
+
+            const opt = this.getOptionById(a.option_id);
+
+            return {
+                id: opt.id,
+                name: opt.name
+            };
+        });
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | الحالة الأولى: تعيين التوليفة للمتغير الافتراضي الموجود
+    |--------------------------------------------------------------------------
+    */
+
+    if (this.currentVariant.id) {
+
+        const existingIndex = this.variants.findIndex(
+            v => v.id == this.currentVariant.id
+        );
+
+        if (existingIndex !== -1) {
+
+            const existingVariant = this.variants[existingIndex];
+
+            this.variants[existingIndex] = {
+                ...existingVariant,
+
+                // الحفاظ على نفس المعرف.
+                id: existingVariant.id,
+
+                // تحديث التوليفة فقط.
+                label: label,
+                auto_label: label,
+                option_values_text: orderedValues,
+
+                // الحفاظ على بيانات المخزون والسعر وSKU.
+                sku: existingVariant.sku,
+                price: existingVariant.price,
+                quantity: existingVariant.quantity,
+
+                is_active: existingVariant.is_active,
+
+                has_movements: existingVariant.has_movements,
+                _editing: false
+            };
+
+            if (this.isSimpleProduct) {
+                this.defaultVariantAssigned = true;
+            }
+
+            this.buildOptionsPayload();
+            this.isModalOpen = false;
+
+            return;
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | الحالة الثانية: إنشاء متغير جديد
+    |--------------------------------------------------------------------------
+    */
+
+    this.variants.push({
+
+        id: null,
+
+        _key: 'v_' + Date.now(),
+
+        label: label,
+        auto_label: label,
+
+        sku: this.currentVariant.sku,
+        price: this.currentVariant.price,
+
+        quantity: 0,
+
+        is_active: this.currentVariant.is_active,
+
+        image_preview: null,
+
+        option_values_text: orderedValues,
+
+        has_movements: false,
+
+        _editing: false
+    });
+
+    this.buildOptionsPayload();
+
+    this.isModalOpen = false;
+},
 
             removeVariant(index) {
                 const v = this.variants[index];

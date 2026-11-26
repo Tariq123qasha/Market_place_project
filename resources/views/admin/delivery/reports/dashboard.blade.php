@@ -33,26 +33,65 @@
             </div>
         </div>
 
-        {{-- ═══════════════════════════════════════════════════════════════ --}}
-        {{-- Date Filter --}}
-        {{-- ═══════════════════════════════════════════════════════════════ --}}
-        <div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm p-4 sm:p-5">
-            <form method="GET" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-wrap">
-                <div class="flex items-center gap-2 flex-1">
-                    <label class="text-xs font-bold text-slate-700 shrink-0">من</label>
-                    <input type="date" name="from" value="{{ $from }}" dir="ltr"
-                           class="w-full min-h-[44px] px-4 py-2 bg-slate-50 border-2 border-slate-200 rounded-xl text-sm focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50 outline-none transition-all">
-                </div>
-                <div class="flex items-center gap-2 flex-1">
-                    <label class="text-xs font-bold text-slate-700 shrink-0">إلى</label>
-                    <input type="date" name="to" value="{{ $to }}" dir="ltr"
-                           class="w-full min-h-[44px] px-4 py-2 bg-slate-50 border-2 border-slate-200 rounded-xl text-sm focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50 outline-none transition-all">
-                </div>
-                <button type="submit" class="min-h-[44px] px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl shadow-lg shadow-indigo-500/30 active:scale-95 transition-all">
-                    <i class="fas fa-filter me-1.5 text-xs"></i> تطبيق
-                </button>
-            </form>
-        </div>
+   {{-- ═══════════════════════════════════════════════════════════════ --}}
+{{-- Date Filter --}}
+{{-- ═══════════════════════════════════════════════════════════════ --}}
+
+<div class="bg-white rounded-2xl border border-slate-200/70 shadow-sm p-4 sm:p-5">
+    <form method="GET" class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 flex-wrap">    <div class="flex items-center gap-2 flex-1">
+        <label for="from" class="text-xs font-bold text-slate-700 shrink-0">
+            من <span class="text-rose-500" aria-label="مطلوب">*</span>
+        </label>
+
+        <input
+            type="date"
+            id="from"
+            name="from"
+            value="{{ $from }}"
+            dir="ltr"
+            required
+            aria-required="true"
+            class="w-full min-h-[44px] px-4 py-2 bg-slate-50 border-2 border-slate-200 rounded-xl text-sm focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50 outline-none transition-all"
+        >
+    </div>
+
+    <div class="flex items-center gap-2 flex-1">
+        <label for="to" class="text-xs font-bold text-slate-700 shrink-0">
+            إلى <span class="text-rose-500" aria-label="مطلوب">*</span>
+        </label>
+
+        <input
+            type="date"
+            id="to"
+            name="to"
+            value="{{ $to }}"
+            dir="ltr"
+            required
+            aria-required="true"
+            class="w-full min-h-[44px] px-4 py-2 bg-slate-50 border-2 border-slate-200 rounded-xl text-sm focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50 outline-none transition-all"
+        >
+    </div>
+
+    <button
+        type="submit"
+        class="min-h-[44px] px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-xl shadow-lg shadow-indigo-500/30 active:scale-95 transition-all"
+    >
+        <i class="fas fa-filter me-1.5 text-xs"></i>
+        تطبيق
+    </button>
+
+    <p class="w-full text-[11px] text-slate-500 flex items-center gap-1.5">
+        <i class="fas fa-info-circle text-indigo-500"></i>
+        <span>
+            الحقول التي تحمل علامة
+            <span class="text-rose-500 font-bold">*</span>
+            إلزامية، يرجى تحديد تاريخ البداية والنهاية.
+        </span>
+    </p>
+
+</form>
+
+</div>
 
         {{-- ═══════════════════════════════════════════════════════════════ --}}
         {{-- KPI Cards --}}
